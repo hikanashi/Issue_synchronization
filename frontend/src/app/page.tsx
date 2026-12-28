@@ -1,0 +1,388 @@
+"use client";
+
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { fetchCategories, fetchMilestones, fetchRequests } from "@/lib/api";
+import { buildNewRequestHref, setActiveCategory } from "@/lib/categorySelection";
+import type { CategorySchema, Milestone, RequestSummary } from "@/lib/types";
+import { StatusBadge } from "@/components/StatusBadge";
+
+function RequestListContent() {
+  const searchParams = useSearchParams();
+  const [categories, setCategories] = useState<CategorySchema[]>([]);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [requests, setRequests] = useState<RequestSummary[]>([]);
+
+  const [selectedCategory, setSelectedCategory] = useState<string>(
+    () => searchParams.get("category") || ""
+  );
+  const [selectedMilestone, setSelectedMilestone] = useState<string>("");
+  const [selectedStatus, setSelectedStatus] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [groupBy, setGroupBy] = useState<"none" | "milestone" | "category">("none");
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setActiveCategory(selectedCategory);
+  }, [selectedCategory]);
+
+  useEffect(() => {
+    Promise.all([fetchCategories(), fetchMilestones()])
+      .then(([cats, ms]) => {
+        setCategories(cats);
+        setMilestones(ms);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "マスタ情報の取得に失敗しました");
+      });
+  }, []);
+
+  const loadRequests = useCallback(async () => {
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
+    setLoading(true);
+    setError(null);
+    try {
+      const items = await fetchRequests(
+        {
+          category_id: selectedCategory || undefined,
+          milestone: selectedMilestone || undefined,
+          status: selectedStatus || undefined,
+          q: searchQuery.trim() || undefined,
+        },
+        controller.signal
+      );
+      if (seq !== requestSeqRef.current) return;
+      setRequests(items);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        seq !== requestSeqRef.current
+      ) {
+        return;
+      }
+      setError(err instanceof Error ? err.message : "要望一覧の取得に失敗しました");
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [selectedCategory, selectedMilestone, selectedStatus, searchQuery]);
+
+  useEffect(() => {
+    void loadRequests();
+    return () => {
+      activeAbortRef.current?.abort();
+    };
+  }, [loadRequests]);
+
+  const groupedRequests = useMemo(() => {
+    if (groupBy === "none") {
+      return [{ key: "all", title: "要望一覧", subtitle: "", items: requests }];
+    }
+    if (groupBy === "category") {
+      const map = new Map<string, RequestSummary[]>();
+      for (const r of requests) {
+        const list = map.get(r.category_id) || [];
+        list.push(r);
+        map.set(r.category_id, list);
+      }
+      return categories
+        .map((c) => ({
+          key: c.id,
+          title: c.name,
+          subtitle: c.description,
+          items: map.get(c.id) || [],
+        }))
+        .filter((g) => g.items.length > 0);
+    }
+    // groupBy === "milestone"
+    const msMap = new Map<string, RequestSummary[]>();
+    for (const r of requests) {
+      const k = r.milestone_id !== null ? String(r.milestone_id) : "unassigned";
+      const list = msMap.get(k) || [];
+      list.push(r);
+      msMap.set(k, list);
+    }
+    const groups = milestones
+      .map((m) => ({
+        key: String(m.milestone_id),
+        title: `🎯 ${m.title}`,
+        subtitle: m.due_on ? `リリース予定日: ${m.due_on}` : m.description,
+        items: msMap.get(String(m.milestone_id)) || [],
+      }))
+      .filter((g) => g.items.length > 0);
+
+    const unassigned = msMap.get("unassigned") || [];
+    if (unassigned.length > 0) {
+      groups.push({
+        key: "unassigned",
+        title: "マイルストーン未割当",
+        subtitle: "リリース時期を調整中の要望",
+        items: unassigned,
+      });
+    }
+    return groups;
+  }, [groupBy, requests, categories, milestones]);
+
+  return (
+    <div className="space-y-6">
+      {/* リリースマイルストーン概要バー */}
+      {milestones.length > 0 && (
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-800">
+              リリースマイルストーン
+            </h2>
+            {selectedMilestone && (
+              <button
+                type="button"
+                onClick={() => setSelectedMilestone("")}
+                className="text-xs text-blue-600 hover:underline"
+              >
+                マイルストーン絞込を解除
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+            {milestones.map((ms) => {
+              const active = selectedMilestone === String(ms.milestone_id);
+              return (
+                <button
+                  key={ms.milestone_id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedMilestone(active ? "" : String(ms.milestone_id))
+                  }
+                  className={`text-left p-3.5 rounded-xl border transition ${
+                    active
+                      ? "bg-blue-50 border-blue-400 ring-1 ring-blue-400"
+                      : "bg-white border-slate-200 hover:border-slate-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-900 truncate">
+                      🎯 {ms.title}
+                    </span>
+                    <span
+                      className={`text-[11px] px-2 py-0.5 rounded-full ${
+                        ms.state === "closed"
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-blue-50 text-blue-700"
+                      }`}
+                    >
+                      {ms.state === "closed" ? "リリース済" : "進行中"}
+                    </span>
+                  </div>
+                  {ms.due_on && (
+                    <p className="text-xs text-slate-500 mt-1">
+                      予定日: {ms.due_on}
+                    </p>
+                  )}
+                  {ms.description && (
+                    <p className="text-xs text-slate-600 mt-1 line-clamp-1">
+                      {ms.description}
+                    </p>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* カテゴリタブ＆フィルタバー */}
+      <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
+          <button
+            type="button"
+            onClick={() => setSelectedCategory("")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+              selectedCategory === ""
+                ? "bg-slate-900 text-white"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+            }`}
+          >
+            すべてのカテゴリ
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setSelectedCategory(cat.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                selectedCategory === cat.id
+                  ? "bg-slate-900 text-white"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              }`}
+            >
+              {cat.name}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="キーワードで検索..."
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+          />
+
+          <select
+            value={selectedMilestone}
+            onChange={(e) => setSelectedMilestone(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
+          >
+            <option value="">マイルストーン：すべて</option>
+            <option value="unassigned">マイルストーン未割当</option>
+            {milestones.map((m) => (
+              <option key={m.milestone_id} value={String(m.milestone_id)}>
+                {m.title}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
+          >
+            <option value="">ステータス：すべて</option>
+            <option value="open">受付済</option>
+            <option value="in_review">検討中</option>
+            <option value="planned">対応予定</option>
+            <option value="in_progress">開発中</option>
+            <option value="released">リリース済</option>
+            <option value="closed">完了</option>
+          </select>
+
+          <select
+            value={groupBy}
+            onChange={(e) =>
+              setGroupBy(e.target.value as "none" | "milestone" | "category")
+            }
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
+          >
+            <option value="none">表示形式：新着順一覧</option>
+            <option value="milestone">表示形式：マイルストーン別</option>
+            <option value="category">表示形式：カテゴリ別</option>
+          </select>
+        </div>
+      </section>
+
+      {error && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* 要望リスト */}
+      {loading ? (
+        <div className="text-center py-12 text-sm text-slate-500">
+          要望データを読み込み中...
+        </div>
+      ) : requests.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center space-y-3">
+          <p className="text-sm text-slate-600">
+            条件に一致する要望はありません。
+          </p>
+          <Link
+            href={buildNewRequestHref(selectedCategory)}
+            className="inline-block px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
+          >
+            ＋ 新しい要望を登録する
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {groupedRequests.map((group) => (
+            <div key={group.key} className="space-y-2">
+              {groupBy !== "none" && (
+                <div className="px-1">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {group.title}{" "}
+                    <span className="text-xs font-normal text-slate-500">
+                      ({group.items.length}件)
+                    </span>
+                  </h3>
+                  {group.subtitle && (
+                    <p className="text-xs text-slate-500">{group.subtitle}</p>
+                  )}
+                </div>
+              )}
+
+              <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+                {group.items.map((req) => (
+                  <Link
+                    key={req.request_id}
+                    href={`/requests?id=${encodeURIComponent(req.request_id)}`}
+                    className="block p-4 hover:bg-slate-50 transition"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <StatusBadge
+                          status={req.status}
+                          label={req.status_label}
+                        />
+                        <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                          {req.category_name}
+                        </span>
+                        {req.milestone_title && (
+                          <span className="text-xs px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                            🎯 {req.milestone_title}
+                            {req.milestone_due_on
+                              ? ` (${req.milestone_due_on})`
+                              : ""}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs text-slate-400">
+                        更新: {req.updated_at.slice(0, 10)}
+                      </span>
+                    </div>
+
+                    <h4 className="text-sm font-semibold text-slate-900 mt-2">
+                      {req.title}
+                    </h4>
+
+                    <div className="flex items-center gap-4 mt-2 text-xs text-slate-500">
+                      <span>登録者: {req.created_by_name}</span>
+                      <span>💬 コメント {req.comment_count}件</span>
+                      {req.attachment_count > 0 && (
+                        <span>📎 添付 {req.attachment_count}件</span>
+                      )}
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function RequestListPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-12 text-center text-sm text-slate-500">
+          要望データを読み込み中...
+        </div>
+      }
+    >
+      <RequestListContent />
+    </Suspense>
+  );
+}

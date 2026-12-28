@@ -1,0 +1,20 @@
+[project]
+name = "issue-sync-backend"
+version = "0.1.0"
+description = "Customer Request Portal & GitHub Enterprise Issue Synchronization Backend"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0,<1.0.0",
+    "mangum>=0.19.0,<1.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "boto3>=1.35.0,<2.0.0",
+    "PyYAML>=6.0.2,<7.0.0",
+    "PyJWT[crypto]>=2.9.0,<3.0.0",
+    "httpx>=0.27.0,<1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "moto[dynamodb,s3,ssm]>=5.0.0",
+]

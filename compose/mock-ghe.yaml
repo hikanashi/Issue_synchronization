@@ -1,0 +1,12 @@
+services:
+  mock-ghe:
+    build:
+      context: ../mock_ghe
+    environment:
+      WEBHOOK_TARGET_URL: http://backend:8000/webhooks/github
+      WEBHOOK_SECRET: docker-local-webhook-secret
+      MOCK_GHE_INTERNAL_URL: http://mock-ghe:8002
+    volumes:
+      - ../mock_ghe/app.py:/app/app.py
+    ports:
+      - "8002:8002"

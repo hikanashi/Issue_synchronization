@@ -46,3 +46,21 @@ next-env.d.ts
 .eslintcache
 .turbo
 .swc
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+dist/
+*.egg-info/
+
+# terraform
+**/.terraform/*
+infrastructure/build/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+!*.tfvars.example

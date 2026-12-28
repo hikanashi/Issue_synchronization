@@ -1,0 +1,21 @@
+# ポータル共通設定
+# カテゴリごとの定義は config/categories/*.yaml に1カテゴリ1ファイルで配置します。
+
+portal_label: "customer-portal"
+public_comment_prefixes:
+  - "/public"
+  - "[顧客共有]"
+
+status_label_mapping:
+  "status:in-review":
+    id: "in_review"
+    label: "検討中"
+  "status:planned":
+    id: "planned"
+    label: "対応予定"
+  "status:in-progress":
+    id: "in_progress"
+    label: "開発中"
+  "status:released":
+    id: "released"
+    label: "リリース済"

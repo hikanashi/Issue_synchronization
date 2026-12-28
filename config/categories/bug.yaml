@@ -1,0 +1,43 @@
+# カテゴリ定義: 不具合・動作報告
+# config/categories/ に *.yaml ファイルを追加すると、コード変更なしで新しいカテゴリを追加できます。
+#
+# 対応フィールド type:
+#   - text       : 単一行テキスト
+#   - textarea   : 複数行テキスト
+#   - select     : ドロップダウン単一選択 (options 必須)
+#   - checkboxes : 複数選択チェックボックス (options 必須)
+#   - date       : 日付選択 (YYYY-MM-DD)
+
+id: "bug"
+order: 2
+name: "不具合・動作報告"
+description: "エラー表示や意図しない挙動が発生した場合のご報告"
+github_label: "category:bug"
+fields:
+  - id: "screen"
+    label: "発生した画面・機能名"
+    type: "text"
+    required: true
+    placeholder: "例：ユーザー一覧画面、CSV出力機能"
+  - id: "occurred_date"
+    label: "発生日"
+    type: "date"
+    required: false
+  - id: "steps"
+    label: "再現手順"
+    type: "textarea"
+    required: true
+    placeholder: "1. ○○画面を開く\n2. △△ボタンを押す\n3. エラーが表示される"
+  - id: "expected_and_actual"
+    label: "期待する動作と実際の動作"
+    type: "textarea"
+    required: true
+    placeholder: "本来は○○となる想定だが、実際にはエラーメッセージ「...」が表示された"
+  - id: "severity"
+    label: "影響度"
+    type: "select"
+    required: true
+    options:
+      - "緊急（業務が停止している・代替手段なし）"
+      - "高（一部機能が利用できないが代替手段あり）"
+      - "中・低（表示崩れや軽微な不具合）"

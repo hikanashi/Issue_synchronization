@@ -1,0 +1,7 @@
+# ルート Compose ファイル
+# 各サービスの定義は compose/ 配下にサービス単位で分割管理しています。
+# Docker Compose の include は同名サービスの再定義・マージ不可のため、
+# 依存関係（depends_on）は各サービス側ファイルに定義し、ここでは frontend.yaml を読み込みます。
+
+include:
+  - compose/frontend.yaml
