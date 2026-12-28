@@ -41,8 +41,8 @@ GitHub Enterprise Cloud（以下 GHEC）のプライベートリポジトリを�
 ```mermaid
 flowchart TB
     subgraph Existing["既存AWS環境（変更なし・非干渉）"]
-        ExCognito["既存 Amazon Cognito<br/>User Pool / Hosted UI"]
-        ExALB["既存 ALB / ECS / RDS / VPC<br/>(一切触れない)"]
+        ExCognito["既存 Amazon Cognito / User Pool / Hosted UI"]
+        ExALB["既存 ALB / ECS / RDS / VPC（一切触れない）"]
     end
 
     subgraph Customer["顧客環境"]
@@ -50,34 +50,34 @@ flowchart TB
     end
 
     subgraph NewStack["新規AWS環境（独立Terraform State: infrastructure/）"]
-        CF["CloudFront + CF Functions (IP制限)<br/>/* → S3 / /api/* → API GW"]
-        APIGW["API Gateway (HTTP API)<br/>+ Cognito JWT Authorizer"]
-        LambdaAPI["AWS Lambda (ARM64 / Python 3.12)<br/>(FastAPI + Mangum: API & Webhook)"]
-        DDB[("Amazon DynamoDB<br/>(Requests / Comments / Milestones)")]
-        S3Att["Amazon S3<br/>(添付ファイル保管・完全非公開)"]
-        SSM["SSM Parameter Store<br/>(GitHub App秘密鍵 / Webhook / Origin Secret)"]
+        CF["CloudFront + CF Functions (IP制限) / /* → S3・/api/* → API GW"]
+        APIGW["API Gateway (HTTP API) + Cognito JWT Authorizer"]
+        LambdaAPI["AWS Lambda (ARM64 / Python 3.12) / FastAPI + Mangum"]
+        DDB[("Amazon DynamoDB (Requests / Comments / Milestones)")]
+        S3Att["Amazon S3（添付ファイル保管・完全非公開）"]
+        SSM["SSM Parameter Store（GitHub App秘密鍵・Webhook・Origin Secret）"]
     end
 
     subgraph GHEC["GitHub Enterprise Cloud（非公開リポジトリ）"]
         GHApp["GitHub App"]
-        Repo["開発リポジトリ<br/>(Issues / Milestones / Labels)"]
+        Repo["開発リポジトリ（Issues / Milestones / Labels）"]
     end
 
-    Browser -->|1. フロント配信 & /api/* (IP制限)| CF
-    Browser -->|2. 未認証時に自動リダイレクト<br/>OAuth2 Auth Code + PKCE| ExCognito
-    ExCognito -.->|3. /auth/callback/ へコード返却<br/>トークン交換| Browser
-    CF -->|4. /api/* 転送<br/>(X-Origin-Verify + Bearer JWT)| APIGW
-    APIGW -.->|公開鍵 JWKS でJWT検証| ExCognito
-    Browser -->|5. 署名付きURLでファイル送受信| S3Att
+    Browser -->|"1. フロント配信 & /api/* (IP制限)"| CF
+    Browser -->|"2. 未認証時に自動リダイレクト (OAuth2 Auth Code + PKCE)"| ExCognito
+    ExCognito -.->|"3. /auth/callback/ へコード返却・トークン交換"| Browser
+    CF -->|"4. /api/* 転送 (X-Origin-Verify + Bearer JWT)"| APIGW
+    APIGW -.->|"公開鍵 JWKS でJWT検証"| ExCognito
+    Browser -->|"5. 署名付きURLでファイル送受信"| S3Att
 
-    APIGW -->|/api/* (Origin検証 + JWT)<br/>/webhooks/github (HMAC + Repo検証)| LambdaAPI
+    APIGW -->|"/api/* (Origin検証 + JWT), /webhooks/github (HMAC + Repo検証)"| LambdaAPI
 
     LambdaAPI --> DDB
     LambdaAPI --> S3Att
     LambdaAPI --> SSM
-    LambdaAPI -->|Issue・コメント投稿 / 画像複製取得| GHApp
+    LambdaAPI -->|"Issue・コメント投稿 / 画像複製取得"| GHApp
     GHApp --> Repo
-    Repo -->|Webhook (HMAC-SHA256)| APIGW
+    Repo -->|"Webhook (HMAC-SHA256)"| APIGW
 ```
 
 > **既存Cognitoへの影響最小化について**
