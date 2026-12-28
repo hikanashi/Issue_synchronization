@@ -499,10 +499,15 @@ class DynamoDBRepository:
         try:
             resp = self.requests_table.update_item(
                 Key={"request_id": f"att#{attachment_id}"},
-                UpdateExpression="SET consumed = :true",
+                UpdateExpression="SET #consumed = :true",
                 ConditionExpression=(
-                    "record_type = :rt AND owner_sub = :sub AND consumed = :false"
+                    "#record_type = :rt AND #owner_sub = :sub AND #consumed = :false"
                 ),
+                ExpressionAttributeNames={
+                    "#consumed": "consumed",
+                    "#record_type": "record_type",
+                    "#owner_sub": "owner_sub",
+                },
                 ExpressionAttributeValues={
                     ":true": True,
                     ":false": False,
