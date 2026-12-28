@@ -32,10 +32,9 @@ function RequestListContent() {
   }, [selectedCategory]);
 
   useEffect(() => {
-    Promise.all([fetchCategories(), fetchMilestones()])
-      .then(([cats, ms]) => {
+    fetchCategories()
+      .then((cats) => {
         setCategories(cats);
-        setMilestones(ms);
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : "マスタ情報の取得に失敗しました");
@@ -51,16 +50,28 @@ function RequestListContent() {
     setLoading(true);
     setError(null);
     try {
-      const items = await fetchRequests(
-        {
-          category_id: selectedCategory || undefined,
-          milestone: selectedMilestone || undefined,
-          status: selectedStatus || undefined,
-          q: searchQuery.trim() || undefined,
-        },
-        controller.signal
-      );
+      const [items, ms] = await Promise.all([
+        fetchRequests(
+          {
+            category_id: selectedCategory || undefined,
+            milestone: selectedMilestone || undefined,
+            status: selectedStatus || undefined,
+            q: searchQuery.trim() || undefined,
+          },
+          controller.signal
+        ),
+        fetchMilestones(controller.signal),
+      ]);
       if (seq !== requestSeqRef.current) return;
+      setMilestones(ms);
+      if (
+        selectedMilestone &&
+        selectedMilestone !== "unassigned" &&
+        !ms.some((m) => String(m.milestone_id) === selectedMilestone)
+      ) {
+        setSelectedMilestone("");
+        return;
+      }
       setRequests(items);
     } catch (err) {
       if (
@@ -81,6 +92,20 @@ function RequestListContent() {
     void loadRequests();
     return () => {
       activeAbortRef.current?.abort();
+    };
+  }, [loadRequests]);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      if (document.visibilityState === "visible") {
+        void loadRequests();
+      }
+    };
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleRefresh);
+    return () => {
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleRefresh);
     };
   }, [loadRequests]);
 
@@ -201,32 +226,41 @@ function RequestListContent() {
 
       {/* カテゴリタブ＆フィルタバー */}
       <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
-          <button
-            type="button"
-            onClick={() => setSelectedCategory("")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-              selectedCategory === ""
-                ? "bg-slate-900 text-white"
-                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-            }`}
-          >
-            すべてのカテゴリ
-          </button>
-          {categories.map((cat) => (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              key={cat.id}
               type="button"
-              onClick={() => setSelectedCategory(cat.id)}
+              onClick={() => setSelectedCategory("")}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                selectedCategory === cat.id
+                selectedCategory === ""
                   ? "bg-slate-900 text-white"
                   : "bg-slate-100 text-slate-700 hover:bg-slate-200"
               }`}
             >
-              {cat.name}
+              すべてのカテゴリ
             </button>
-          ))}
+            {categories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                  selectedCategory === cat.id
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {cat.name}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadRequests()}
+            className="text-xs text-blue-600 hover:underline shrink-0"
+          >
+            ↻ 最新状態に更新
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">

@@ -52,8 +52,10 @@ export async function fetchCategories(): Promise<CategorySchema[]> {
   return data.categories;
 }
 
-export async function fetchMilestones(): Promise<Milestone[]> {
-  const data = await apiFetch<{ milestones: Milestone[] }>("/api/milestones");
+export async function fetchMilestones(signal?: AbortSignal): Promise<Milestone[]> {
+  const data = await apiFetch<{ milestones: Milestone[] }>("/api/milestones", {
+    signal,
+  });
   return data.milestones;
 }
 
