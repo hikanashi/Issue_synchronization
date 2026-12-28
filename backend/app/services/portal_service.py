@@ -193,6 +193,23 @@ class PortalService:
             updated_at=now,
         )
         self.repo.save_request(record)
+
+        # Patch GitHub issue body so portal/attachment links use the deterministic request_id
+        final_gh_issue_md = render_github_issue_markdown(
+            request_id=request_id,
+            category=category,
+            normalized_answers=normalized_answers,
+            created_by_name=user_name,
+            created_by_email=user_email,
+            created_at=now,
+            attachments=attachments,
+            portal_base_url=self.portal_base_url,
+        )
+        self.github.update_issue_body(
+            issue_number=created_issue.issue_number,
+            body=final_gh_issue_md,
+        )
+
         return self.get_request_detail(request_id)
 
     def get_request_detail(self, request_id: str) -> dict[str, Any]:

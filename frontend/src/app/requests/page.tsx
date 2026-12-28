@@ -10,7 +10,13 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { MarkdownView } from "@/components/MarkdownView";
 import { AttachmentUploader } from "@/components/AttachmentUploader";
 
-function AttachmentGallery({ attachments }: { attachments: Attachment[] }) {
+function AttachmentGallery({
+  attachments,
+  highlightedId,
+}: {
+  attachments: Attachment[];
+  highlightedId?: string;
+}) {
   if (!attachments || attachments.length === 0) return null;
   return (
     <div className="pt-3 border-t border-slate-100 space-y-2">
@@ -18,11 +24,16 @@ function AttachmentGallery({ attachments }: { attachments: Attachment[] }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {attachments.map((att) => {
           const isImage = att.content_type.startsWith("image/");
+          const isHighlighted = highlightedId === att.attachment_id;
           return (
             <div
               key={att.attachment_id}
               id={`attachment-${att.attachment_id}`}
-              className="border border-slate-200 rounded-lg p-2.5 bg-slate-50 space-y-2"
+              className={`border rounded-lg p-2.5 space-y-2 transition ${
+                isHighlighted
+                  ? "border-blue-500 ring-2 ring-blue-200 bg-blue-50/40"
+                  : "border-slate-200 bg-slate-50"
+              }`}
             >
               {isImage && att.download_url && (
                 <a
@@ -68,6 +79,7 @@ function RequestDetailContent() {
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [highlightedAttachmentId, setHighlightedAttachmentId] = useState<string>("");
 
   const [commentBody, setCommentBody] = useState("");
   const [commentAttachments, setCommentAttachments] = useState<Attachment[]>([]);
@@ -96,6 +108,17 @@ function RequestDetailContent() {
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!detail || typeof window === "undefined") return;
+    const hash = window.location.hash;
+    if (!hash.startsWith("#attachment-")) return;
+    const attId = hash.slice("#attachment-".length);
+    if (!attId) return;
+    setHighlightedAttachmentId(attId);
+    const el = document.getElementById(`attachment-${attId}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [detail]);
 
   const handleCommentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -183,7 +206,10 @@ function RequestDetailContent() {
         </div>
 
         <MarkdownView content={detail.customer_markdown} />
-        <AttachmentGallery attachments={detail.attachments} />
+        <AttachmentGallery
+          attachments={detail.attachments}
+          highlightedId={highlightedAttachmentId}
+        />
       </article>
 
       {/* コメントスレッド */}
@@ -230,7 +256,10 @@ function RequestDetailContent() {
                   </div>
 
                   <MarkdownView content={cmt.body} />
-                  <AttachmentGallery attachments={cmt.attachments} />
+                  <AttachmentGallery
+                    attachments={cmt.attachments}
+                    highlightedId={highlightedAttachmentId}
+                  />
                 </div>
               );
             })}

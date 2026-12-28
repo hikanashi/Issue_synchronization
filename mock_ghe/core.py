@@ -290,6 +290,22 @@ class MockGheStore:
         self.issues[num] = issue
         return issue
 
+    def api_update_issue(
+        self,
+        issue_number: int,
+        *,
+        title: str | None = None,
+        body: str | None = None,
+    ) -> dict[str, Any]:
+        issue = self.issues.get(issue_number)
+        if issue is None:
+            raise KeyError(f"Issue #{issue_number} not found")
+        if title is not None:
+            issue["title"] = title
+        if body is not None:
+            issue["body"] = body
+        return issue
+
     def api_create_comment(self, issue_number: int, body: str) -> dict[str, Any]:
         issue = self.issues.get(issue_number)
         if issue is None:
