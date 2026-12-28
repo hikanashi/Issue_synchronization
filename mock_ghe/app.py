@@ -31,6 +31,8 @@ WEBHOOK_TARGET_URL = os.getenv(
 )
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "docker-local-webhook-secret")
 SELF_BASE_URL = os.getenv("MOCK_GHE_INTERNAL_URL", "http://mock-ghe:8002")
+REPO_OWNER = os.getenv("GITHUB_REPO_OWNER", "local-enterprise-org")
+REPO_NAME = os.getenv("GITHUB_REPO_NAME", "core-system-repo")
 
 app = FastAPI(title="Mock GitHub Enterprise Cloud (Developer Side)")
 
@@ -110,7 +112,11 @@ WEBHOOK_LOGS: list[dict[str, Any]] = []
 
 
 def send_webhook(event_type: str, payload: dict[str, Any]) -> None:
-    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    enriched_payload = dict(payload)
+    enriched_payload.setdefault(
+        "repository", {"full_name": f"{REPO_OWNER}/{REPO_NAME}"}
+    )
+    raw = json.dumps(enriched_payload, ensure_ascii=False).encode("utf-8")
     sig = "sha256=" + hmac.new(WEBHOOK_SECRET.encode("utf-8"), raw, hashlib.sha256).hexdigest()
     status_str = "pending"
     resp_body = ""

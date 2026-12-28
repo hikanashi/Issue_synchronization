@@ -1,7 +1,16 @@
+include:
+  - ./dynamodb-local.yaml
+  - ./rustfs.yaml
+  - ./mock-ghe.yaml
+
 services:
   backend:
     build:
       context: ../backend
+    depends_on:
+      - dynamodb-local
+      - rustfs
+      - mock-ghe
     environment:
       ENV: docker
       ALLOW_DEV_AUTH: "true"

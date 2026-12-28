@@ -1,17 +1,22 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { fetchCategories, fetchMilestones, fetchRequests } from "@/lib/api";
+import { buildNewRequestHref, setActiveCategory } from "@/lib/categorySelection";
 import type { CategorySchema, Milestone, RequestSummary } from "@/lib/types";
 import { StatusBadge } from "@/components/StatusBadge";
 
-export default function RequestListPage() {
+function RequestListContent() {
+  const searchParams = useSearchParams();
   const [categories, setCategories] = useState<CategorySchema[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [requests, setRequests] = useState<RequestSummary[]>([]);
 
-  const [selectedCategory, setSelectedCategory] = useState<string>("");
+  const [selectedCategory, setSelectedCategory] = useState<string>(
+    () => searchParams.get("category") || ""
+  );
   const [selectedMilestone, setSelectedMilestone] = useState<string>("");
   const [selectedStatus, setSelectedStatus] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -19,6 +24,12 @@ export default function RequestListPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setActiveCategory(selectedCategory);
+  }, [selectedCategory]);
 
   useEffect(() => {
     Promise.all([fetchCategories(), fetchMilestones()])
@@ -32,25 +43,45 @@ export default function RequestListPage() {
   }, []);
 
   const loadRequests = useCallback(async () => {
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
     setLoading(true);
     setError(null);
     try {
-      const items = await fetchRequests({
-        category_id: selectedCategory || undefined,
-        milestone: selectedMilestone || undefined,
-        status: selectedStatus || undefined,
-        q: searchQuery.trim() || undefined,
-      });
+      const items = await fetchRequests(
+        {
+          category_id: selectedCategory || undefined,
+          milestone: selectedMilestone || undefined,
+          status: selectedStatus || undefined,
+          q: searchQuery.trim() || undefined,
+        },
+        controller.signal
+      );
+      if (seq !== requestSeqRef.current) return;
       setRequests(items);
     } catch (err) {
+      if (
+        controller.signal.aborted ||
+        seq !== requestSeqRef.current
+      ) {
+        return;
+      }
       setError(err instanceof Error ? err.message : "要望一覧の取得に失敗しました");
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [selectedCategory, selectedMilestone, selectedStatus, searchQuery]);
 
   useEffect(() => {
-    loadRequests();
+    void loadRequests();
+    return () => {
+      activeAbortRef.current?.abort();
+    };
   }, [loadRequests]);
 
   const groupedRequests = useMemo(() => {
@@ -266,7 +297,7 @@ export default function RequestListPage() {
             条件に一致する要望はありません。
           </p>
           <Link
-            href="/new"
+            href={buildNewRequestHref(selectedCategory)}
             className="inline-block px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
           >
             ＋ 新しい要望を登録する
@@ -339,5 +370,19 @@ export default function RequestListPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function RequestListPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-12 text-center text-sm text-slate-500">
+          要望データを読み込み中...
+        </div>
+      }
+    >
+      <RequestListContent />
+    </Suspense>
   );
 }

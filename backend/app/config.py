@@ -156,6 +156,10 @@ def _minimal_yaml_load(text: str) -> dict[str, Any]:
 
     def parse_scalar(val: str) -> Any:
         val = val.strip()
+        if val == "[]":
+            return []
+        if val == "{}":
+            return {}
         if (val.startswith('"') and val.endswith('"')) or (
             val.startswith("'") and val.endswith("'")
         ):
@@ -168,6 +172,27 @@ def _minimal_yaml_load(text: str) -> dict[str, Any]:
         if val.isdigit():
             return int(val)
         return val
+
+    def split_key_value(line: str) -> tuple[str, str] | None:
+        in_quote: str | None = None
+        escaped = False
+        for i, ch in enumerate(line):
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\":
+                escaped = True
+                continue
+            if in_quote:
+                if ch == in_quote:
+                    in_quote = None
+                continue
+            if ch in ('"', "'"):
+                in_quote = ch
+                continue
+            if ch == ":":
+                return line[:i], line[i + 1 :]
+        return None
 
     def parse_block(idx: int, expected_indent: int) -> tuple[Any, int]:
         if idx >= len(lines):
@@ -186,25 +211,25 @@ def _minimal_yaml_load(text: str) -> dict[str, Any]:
                 if not after_dash:
                     child, idx = parse_block(idx, indent + 2)
                     items.append(child)
-                elif ":" in after_dash and not (
-                    after_dash.startswith('"') or after_dash.startswith("'")
-                ):
-                    k, _, rest = after_dash.partition(":")
-                    k = parse_scalar(k)
-                    rest = rest.strip()
-                    obj: dict[str, Any] = {}
-                    if rest:
-                        obj[k] = parse_scalar(rest)
-                    else:
-                        child, idx = parse_block(idx, indent + 4)
-                        obj[k] = child
-                    if idx < len(lines) and lines[idx][0] > indent:
-                        more, idx = parse_block(idx, lines[idx][0])
-                        if isinstance(more, dict):
-                            obj.update(more)
-                    items.append(obj)
                 else:
-                    items.append(parse_scalar(after_dash))
+                    kv = split_key_value(after_dash)
+                    if kv is not None:
+                        k_raw, rest_raw = kv
+                        k = parse_scalar(k_raw)
+                        rest = rest_raw.strip()
+                        obj: dict[str, Any] = {}
+                        if rest:
+                            obj[k] = parse_scalar(rest)
+                        else:
+                            child, idx = parse_block(idx, indent + 4)
+                            obj[k] = child
+                        if idx < len(lines) and lines[idx][0] > indent:
+                            more, idx = parse_block(idx, lines[idx][0])
+                            if isinstance(more, dict):
+                                obj.update(more)
+                        items.append(obj)
+                    else:
+                        items.append(parse_scalar(after_dash))
             return items, idx
         else:
             mapping: dict[str, Any] = {}
@@ -214,9 +239,13 @@ def _minimal_yaml_load(text: str) -> dict[str, Any]:
                     break
                 if indent > expected_indent or content.startswith("-"):
                     break
-                k, _, rest = content.partition(":")
-                key = str(parse_scalar(k))
-                rest = rest.strip()
+                kv = split_key_value(content)
+                if kv is None:
+                    idx += 1
+                    continue
+                k_raw, rest_raw = kv
+                key = str(parse_scalar(k_raw))
+                rest = rest_raw.strip()
                 idx += 1
                 if rest:
                     mapping[key] = parse_scalar(rest)

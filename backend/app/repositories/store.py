@@ -4,15 +4,40 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from app.domain import CommentRecord, CustomerRequestRecord, MilestoneRecord
+from app.domain import (
+    AttachmentMeta,
+    CommentRecord,
+    CustomerRequestRecord,
+    IssuedAttachmentRecord,
+    MilestoneRecord,
+)
 
 
 class PortalRepository(Protocol):
     def save_request(self, record: CustomerRequestRecord) -> None: ...
 
+    def create_request_if_absent(self, record: CustomerRequestRecord) -> bool: ...
+
     def get_request(self, request_id: str) -> CustomerRequestRecord | None: ...
 
     def get_request_by_issue_number(self, issue_number: int) -> CustomerRequestRecord | None: ...
+
+    def update_request_comment_count(
+        self, request_id: str, comment_count: int, updated_at: str
+    ) -> None: ...
+
+    def update_request_milestone(
+        self,
+        request_id: str,
+        milestone_id: int | None,
+        milestone_title: str | None,
+        milestone_due_on: str | None,
+        updated_at: str,
+    ) -> None: ...
+
+    def set_request_visibility(
+        self, request_id: str, is_visible: bool, updated_at: str
+    ) -> None: ...
 
     def list_visible_requests(
         self,
@@ -38,17 +63,30 @@ class PortalRepository(Protocol):
 
     def delete_milestone(self, milestone_id: int) -> None: ...
 
+    def save_issued_attachment(self, record: IssuedAttachmentRecord) -> None: ...
+
+    def consume_issued_attachment(
+        self, attachment_id: str, owner_sub: str
+    ) -> AttachmentMeta | None: ...
+
 
 class InMemoryRepository:
-    """Thread-safe-ish in-memory repository for unit/integration testing and local dev."""
+    """In-memory repository for unit/integration testing and local offline runs."""
 
     def __init__(self) -> None:
         self._requests: dict[str, CustomerRequestRecord] = {}
         self._comments: dict[str, dict[str, CommentRecord]] = {}
         self._milestones: dict[int, MilestoneRecord] = {}
+        self._issued_attachments: dict[str, IssuedAttachmentRecord] = {}
 
     def save_request(self, record: CustomerRequestRecord) -> None:
         self._requests[record.request_id] = CustomerRequestRecord.from_dict(record.to_dict())
+
+    def create_request_if_absent(self, record: CustomerRequestRecord) -> bool:
+        if record.request_id in self._requests:
+            return False
+        self._requests[record.request_id] = CustomerRequestRecord.from_dict(record.to_dict())
+        return True
 
     def get_request(self, request_id: str) -> CustomerRequestRecord | None:
         rec = self._requests.get(request_id)
@@ -59,6 +97,40 @@ class InMemoryRepository:
             if rec.github_issue_number == issue_number:
                 return CustomerRequestRecord.from_dict(rec.to_dict())
         return None
+
+    def update_request_comment_count(
+        self, request_id: str, comment_count: int, updated_at: str
+    ) -> None:
+        rec = self._requests.get(request_id)
+        if rec is None:
+            return
+        rec.comment_count = comment_count
+        rec.updated_at = updated_at
+
+    def update_request_milestone(
+        self,
+        request_id: str,
+        milestone_id: int | None,
+        milestone_title: str | None,
+        milestone_due_on: str | None,
+        updated_at: str,
+    ) -> None:
+        rec = self._requests.get(request_id)
+        if rec is None:
+            return
+        rec.milestone_id = milestone_id
+        rec.milestone_title = milestone_title
+        rec.milestone_due_on = milestone_due_on
+        rec.updated_at = updated_at
+
+    def set_request_visibility(
+        self, request_id: str, is_visible: bool, updated_at: str
+    ) -> None:
+        rec = self._requests.get(request_id)
+        if rec is None:
+            return
+        rec.is_visible = is_visible
+        rec.updated_at = updated_at
 
     def list_visible_requests(
         self,
@@ -93,7 +165,6 @@ class InMemoryRepository:
 
     def save_comment(self, comment: CommentRecord) -> None:
         bucket = self._comments.setdefault(comment.request_id, {})
-        # Remove old entry if comment_id existed with different sort_key
         existing_keys = [k for k, v in bucket.items() if v.comment_id == comment.comment_id]
         for k in existing_keys:
             del bucket[k]
@@ -126,6 +197,20 @@ class InMemoryRepository:
 
     def delete_milestone(self, milestone_id: int) -> None:
         self._milestones.pop(milestone_id, None)
+
+    def save_issued_attachment(self, record: IssuedAttachmentRecord) -> None:
+        self._issued_attachments[record.attachment.attachment_id] = IssuedAttachmentRecord.from_dict(
+            record.to_dict()
+        )
+
+    def consume_issued_attachment(
+        self, attachment_id: str, owner_sub: str
+    ) -> AttachmentMeta | None:
+        rec = self._issued_attachments.get(attachment_id)
+        if rec is None or rec.consumed or rec.owner_sub != owner_sub:
+            return None
+        rec.consumed = True
+        return AttachmentMeta.from_dict(rec.attachment.to_dict())
 
 
 class DynamoDBRepository:
@@ -175,14 +260,38 @@ class DynamoDBRepository:
     def milestones_table(self) -> Any:
         return self.ddb.Table(self.milestones_table_name)
 
+    @staticmethod
+    def _is_request_item(item: dict[str, Any]) -> bool:
+        return item.get("record_type") != "issued_attachment"
+
     def save_request(self, record: CustomerRequestRecord) -> None:
         item = {k: v for k, v in record.to_dict().items() if v is not None}
         self.requests_table.put_item(Item=item)
 
+    def create_request_if_absent(self, record: CustomerRequestRecord) -> bool:
+        from botocore.exceptions import ClientError
+
+        item = {k: v for k, v in record.to_dict().items() if v is not None}
+        try:
+            self.requests_table.put_item(
+                Item=item,
+                ConditionExpression="attribute_not_exists(request_id)",
+            )
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+
     def get_request(self, request_id: str) -> CustomerRequestRecord | None:
-        resp = self.requests_table.get_item(Key={"request_id": request_id})
+        resp = self.requests_table.get_item(
+            Key={"request_id": request_id},
+            ConsistentRead=True,
+        )
         item = resp.get("Item")
-        return CustomerRequestRecord.from_dict(item) if item else None
+        if not item or not self._is_request_item(item):
+            return None
+        return CustomerRequestRecord.from_dict(item)
 
     def get_request_by_issue_number(self, issue_number: int) -> CustomerRequestRecord | None:
         from boto3.dynamodb.conditions import Key
@@ -193,7 +302,86 @@ class DynamoDBRepository:
             Limit=1,
         )
         items = resp.get("Items") or []
-        return CustomerRequestRecord.from_dict(items[0]) if items else None
+        if not items or not self._is_request_item(items[0]):
+            return None
+        return CustomerRequestRecord.from_dict(items[0])
+
+    def update_request_comment_count(
+        self, request_id: str, comment_count: int, updated_at: str
+    ) -> None:
+        from botocore.exceptions import ClientError
+
+        try:
+            self.requests_table.update_item(
+                Key={"request_id": request_id},
+                UpdateExpression="SET comment_count = :cc, updated_at = :ua",
+                ConditionExpression="attribute_exists(request_id)",
+                ExpressionAttributeValues={":cc": comment_count, ":ua": updated_at},
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+
+    def update_request_milestone(
+        self,
+        request_id: str,
+        milestone_id: int | None,
+        milestone_title: str | None,
+        milestone_due_on: str | None,
+        updated_at: str,
+    ) -> None:
+        from botocore.exceptions import ClientError
+
+        try:
+            if milestone_id is None:
+                self.requests_table.update_item(
+                    Key={"request_id": request_id},
+                    UpdateExpression="SET updated_at = :ua REMOVE milestone_id, milestone_title, milestone_due_on",
+                    ConditionExpression="attribute_exists(request_id)",
+                    ExpressionAttributeValues={":ua": updated_at},
+                )
+            else:
+                set_parts = ["milestone_id = :mid", "updated_at = :ua"]
+                values: dict[str, Any] = {":mid": milestone_id, ":ua": updated_at}
+                remove_parts: list[str] = []
+                if milestone_title is not None:
+                    set_parts.append("milestone_title = :mt")
+                    values[":mt"] = milestone_title
+                else:
+                    remove_parts.append("milestone_title")
+                if milestone_due_on is not None:
+                    set_parts.append("milestone_due_on = :md")
+                    values[":md"] = milestone_due_on
+                else:
+                    remove_parts.append("milestone_due_on")
+                expr = f"SET {', '.join(set_parts)}"
+                if remove_parts:
+                    expr += f" REMOVE {', '.join(remove_parts)}"
+                self.requests_table.update_item(
+                    Key={"request_id": request_id},
+                    UpdateExpression=expr,
+                    ConditionExpression="attribute_exists(request_id)",
+                    ExpressionAttributeValues=values,
+                )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+
+    def set_request_visibility(
+        self, request_id: str, is_visible: bool, updated_at: str
+    ) -> None:
+        from botocore.exceptions import ClientError
+
+        try:
+            self.requests_table.update_item(
+                Key={"request_id": request_id},
+                UpdateExpression="SET is_visible = :vis, updated_at = :ua",
+                ConditionExpression="attribute_exists(request_id)",
+                ExpressionAttributeValues={":vis": is_visible, ":ua": updated_at},
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
 
     def list_visible_requests(
         self,
@@ -217,6 +405,8 @@ class DynamoDBRepository:
         q_lower = query.strip().lower() if query else ""
         results: list[CustomerRequestRecord] = []
         for raw in items:
+            if not self._is_request_item(raw):
+                continue
             rec = CustomerRequestRecord.from_dict(raw)
             if not rec.is_visible:
                 continue
@@ -245,11 +435,20 @@ class DynamoDBRepository:
     def list_comments(self, request_id: str) -> list[CommentRecord]:
         from boto3.dynamodb.conditions import Key
 
-        resp = self.comments_table.query(
-            KeyConditionExpression=Key("request_id").eq(request_id),
-            ScanIndexForward=True,
-        )
-        return [CommentRecord.from_dict(i) for i in (resp.get("Items") or [])]
+        items: list[dict[str, Any]] = []
+        query_kwargs: dict[str, Any] = {
+            "KeyConditionExpression": Key("request_id").eq(request_id),
+            "ScanIndexForward": True,
+            "ConsistentRead": True,
+        }
+        while True:
+            resp = self.comments_table.query(**query_kwargs)
+            items.extend(resp.get("Items") or [])
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            query_kwargs["ExclusiveStartKey"] = last_key
+        return [CommentRecord.from_dict(i) for i in items]
 
     def get_comment_by_github_id(self, github_comment_id: int) -> CommentRecord | None:
         from boto3.dynamodb.conditions import Key
@@ -270,10 +469,50 @@ class DynamoDBRepository:
         self.milestones_table.put_item(Item=item)
 
     def list_milestones(self) -> list[MilestoneRecord]:
-        resp = self.milestones_table.scan()
-        items = [MilestoneRecord.from_dict(i) for i in (resp.get("Items") or [])]
-        items.sort(key=lambda m: (m.due_on or "9999-99-99", m.title))
-        return items
+        items: list[dict[str, Any]] = []
+        scan_kwargs: dict[str, Any] = {}
+        while True:
+            resp = self.milestones_table.scan(**scan_kwargs)
+            items.extend(resp.get("Items") or [])
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_key
+        records = [MilestoneRecord.from_dict(i) for i in items]
+        records.sort(key=lambda m: (m.due_on or "9999-99-99", m.title))
+        return records
 
     def delete_milestone(self, milestone_id: int) -> None:
         self.milestones_table.delete_item(Key={"milestone_id": milestone_id})
+
+    def save_issued_attachment(self, record: IssuedAttachmentRecord) -> None:
+        self.requests_table.put_item(Item=record.to_dict())
+
+    def consume_issued_attachment(
+        self, attachment_id: str, owner_sub: str
+    ) -> AttachmentMeta | None:
+        from botocore.exceptions import ClientError
+
+        try:
+            resp = self.requests_table.update_item(
+                Key={"request_id": f"att#{attachment_id}"},
+                UpdateExpression="SET consumed = :true",
+                ConditionExpression=(
+                    "record_type = :rt AND owner_sub = :sub AND consumed = :false"
+                ),
+                ExpressionAttributeValues={
+                    ":true": True,
+                    ":false": False,
+                    ":rt": "issued_attachment",
+                    ":sub": owner_sub,
+                },
+                ReturnValues="ALL_NEW",
+            )
+            item = resp.get("Attributes")
+            if not item or "attachment" not in item:
+                return None
+            return AttachmentMeta.from_dict(item["attachment"])
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return None
+            raise

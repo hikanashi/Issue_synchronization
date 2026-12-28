@@ -1,4 +1,4 @@
-import { getValidIdToken } from "./auth";
+import { clearSession, getValidIdToken } from "./auth";
 import type {
   Attachment,
   CategorySchema,
@@ -30,6 +30,10 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     headers,
   });
 
+  if (resp.status === 401) {
+    clearSession();
+  }
+
   if (!resp.ok) {
     let detail = `APIエラー (${resp.status})`;
     try {
@@ -53,12 +57,15 @@ export async function fetchMilestones(): Promise<Milestone[]> {
   return data.milestones;
 }
 
-export async function fetchRequests(params?: {
-  category_id?: string;
-  milestone?: string;
-  status?: string;
-  q?: string;
-}): Promise<RequestSummary[]> {
+export async function fetchRequests(
+  params?: {
+    category_id?: string;
+    milestone?: string;
+    status?: string;
+    q?: string;
+  },
+  signal?: AbortSignal
+): Promise<RequestSummary[]> {
   const search = new URLSearchParams();
   if (params?.category_id) search.set("category_id", params.category_id);
   if (params?.milestone) search.set("milestone", params.milestone);
@@ -66,7 +73,8 @@ export async function fetchRequests(params?: {
   if (params?.q) search.set("q", params.q);
   const qs = search.toString();
   const data = await apiFetch<{ requests: RequestSummary[] }>(
-    `/api/requests${qs ? `?${qs}` : ""}`
+    `/api/requests${qs ? `?${qs}` : ""}`,
+    { signal }
   );
   return data.requests;
 }
@@ -83,7 +91,12 @@ export async function createRequest(payload: {
 }): Promise<RequestDetail> {
   return apiFetch<RequestDetail>("/api/requests", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      title: payload.title,
+      category_id: payload.category_id,
+      answers: payload.answers,
+      attachment_ids: payload.attachments.map((a) => a.attachment_id),
+    }),
   });
 }
 
@@ -95,7 +108,10 @@ export async function postComment(
     `/api/requests/${encodeURIComponent(requestId)}/comments`,
     {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        body: payload.body,
+        attachment_ids: payload.attachments.map((a) => a.attachment_id),
+      }),
     }
   );
 }

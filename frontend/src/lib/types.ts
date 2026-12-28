@@ -29,7 +29,6 @@ export interface Attachment {
   attachment_id: string;
   filename: string;
   content_type: string;
-  s3_key: string;
   size_bytes: number;
   download_url?: string;
 }

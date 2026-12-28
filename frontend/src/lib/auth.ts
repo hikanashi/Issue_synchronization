@@ -13,6 +13,7 @@ const OAUTH_STATE_KEY = "issue_sync_oauth_state";
 const RETURN_TO_KEY = "issue_sync_return_to";
 const CALLBACK_PATH = "/auth/callback/";
 const OAUTH_SCOPE = "openid email profile";
+export const AUTH_SESSION_CLEARED_EVENT = "issue-sync-auth-cleared";
 
 export interface AuthSession {
   idToken: string;
@@ -88,9 +89,10 @@ function saveSession(session: AuthSession): void {
   }
 }
 
-function clearSession(): void {
+export function clearSession(): void {
   if (typeof window !== "undefined") {
     window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    window.dispatchEvent(new CustomEvent(AUTH_SESSION_CLEARED_EVENT));
   }
 }
 
@@ -213,6 +215,12 @@ export async function completeHostedUiCallback(
   };
   saveSession(session);
   return { session, returnTo };
+}
+
+export async function restoreValidSession(): Promise<AuthSession | null> {
+  const token = await getValidIdToken();
+  if (!token) return null;
+  return getStoredSession();
 }
 
 export async function getValidIdToken(): Promise<string | null> {

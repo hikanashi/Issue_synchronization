@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import uuid
 from dataclasses import asdict
 from typing import Any
 
@@ -12,6 +11,7 @@ from app.domain import (
     AttachmentMeta,
     CommentRecord,
     CustomerRequestRecord,
+    IssuedAttachmentRecord,
     NotFoundError,
     ValidationError,
     utc_now_iso,
@@ -80,11 +80,43 @@ class PortalService:
         return [self._serialize_request_summary(r) for r in records]
 
     def create_presigned_upload(
-        self, *, filename: str, content_type: str, size_bytes: int
+        self,
+        *,
+        filename: str,
+        content_type: str,
+        size_bytes: int,
+        user_sub: str,
     ) -> PresignedUpload:
-        return self.attachments.create_presigned_upload(
+        upload = self.attachments.create_presigned_upload(
             filename=filename, content_type=content_type, size_bytes=size_bytes
         )
+        self.repo.save_issued_attachment(
+            IssuedAttachmentRecord(
+                attachment=upload.attachment,
+                owner_sub=user_sub,
+                consumed=False,
+                created_at=utc_now_iso(),
+            )
+        )
+        return upload
+
+    def _consume_attachments(
+        self, attachment_ids: list[str], *, user_sub: str
+    ) -> list[AttachmentMeta]:
+        resolved: list[AttachmentMeta] = []
+        seen: set[str] = set()
+        for raw_id in attachment_ids:
+            att_id = raw_id.strip()
+            if not att_id or att_id in seen:
+                continue
+            seen.add(att_id)
+            meta = self.repo.consume_issued_attachment(att_id, owner_sub=user_sub)
+            if meta is None:
+                raise ValidationError(
+                    f"添付ファイルIDが無効、使用済み、または権限がありません: {att_id}"
+                )
+            resolved.append(meta)
+        return resolved
 
     def create_request(
         self,
@@ -92,9 +124,10 @@ class PortalService:
         title: str,
         category_id: str,
         answers: dict[str, Any],
-        attachments: list[AttachmentMeta],
+        attachment_ids: list[str],
         user_email: str,
         user_name: str,
+        user_sub: str = "",
     ) -> dict[str, Any]:
         clean_title = title.strip()
         if not clean_title:
@@ -107,12 +140,12 @@ class PortalService:
             raise ValidationError(f"不正なカテゴリIDです: {category_id}")
 
         normalized_answers = validate_form_answers(category, answers)
-        request_id = f"req_{uuid.uuid4().hex[:12]}"
+        attachments = self._consume_attachments(attachment_ids, user_sub=user_sub)
         now = utc_now_iso()
 
         customer_md = render_customer_markdown(category, normalized_answers)
         gh_issue_md = render_github_issue_markdown(
-            request_id=request_id,
+            request_id="pending",
             category=category,
             normalized_answers=normalized_answers,
             created_by_name=user_name,
@@ -129,6 +162,8 @@ class PortalService:
             labels=labels,
         )
 
+        # Deterministic primary key derived from GitHub issue number avoids portal/webhook duplicates
+        request_id = f"req_{created_issue.issue_number}"
         record = CustomerRequestRecord(
             request_id=request_id,
             title=clean_title,
@@ -194,22 +229,23 @@ class PortalService:
         *,
         request_id: str,
         body: str,
-        attachments: list[AttachmentMeta],
+        attachment_ids: list[str],
         user_email: str,
         user_name: str,
+        user_sub: str = "",
     ) -> dict[str, Any]:
         rec = self.repo.get_request(request_id)
         if rec is None or not rec.is_visible:
             raise NotFoundError("指定された要望が見つかりません。")
 
         clean_body = body.strip()
-        if not clean_body and not attachments:
+        if not clean_body and not attachment_ids:
             raise ValidationError("コメント本文または添付ファイルを指定してください。")
 
-        comment_id = f"cmt_{uuid.uuid4().hex[:12]}"
+        attachments = self._consume_attachments(attachment_ids, user_sub=user_sub)
         now = utc_now_iso()
         gh_body = render_github_customer_comment(
-            comment_id=comment_id,
+            comment_id="pending",
             request_id=request_id,
             author_name=user_name,
             author_email=user_email,
@@ -222,6 +258,7 @@ class PortalService:
             body=gh_body,
         )
 
+        comment_id = f"gh_{gh_res.comment_id}"
         comment = CommentRecord(
             comment_id=comment_id,
             request_id=request_id,
@@ -235,9 +272,9 @@ class PortalService:
         )
         self.repo.save_comment(comment)
 
-        rec.comment_count = len(self.repo.list_comments(request_id))
-        rec.updated_at = now
-        self.repo.save_request(rec)
+        # Field-specific atomic update avoids clobbering concurrent is_visible/status changes
+        comment_count = len(self.repo.list_comments(request_id))
+        self.repo.update_request_comment_count(request_id, comment_count, now)
 
         c_atts, _ = self._resolve_attachments(attachments)
         return {
@@ -289,8 +326,7 @@ class PortalService:
             dl_url = self.attachments.create_presigned_download_url(att)
             url_map[att.attachment_id] = dl_url
             d = att.to_dict()
-            d.pop("s3_key", None)  # Do not leak internal bucket keys unnecessary if presigned URL given, or keep attachment metadata clean
-            d["s3_key"] = att.s3_key
+            d.pop("s3_key", None)
             d["download_url"] = dl_url
             payloads.append(d)
         return payloads, url_map

@@ -1,14 +1,17 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { createRequest, fetchCategories } from "@/lib/api";
+import { getActiveCategory, setActiveCategory } from "@/lib/categorySelection";
 import type { Attachment, CategorySchema, FormFieldSchema } from "@/lib/types";
 import { AttachmentUploader } from "@/components/AttachmentUploader";
 
-export default function NewRequestPage() {
+function NewRequestContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryCategory = searchParams.get("category") || "";
   const [categories, setCategories] = useState<CategorySchema[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
   const [title, setTitle] = useState("");
@@ -17,6 +20,7 @@ export default function NewRequestPage() {
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -24,19 +28,36 @@ export default function NewRequestPage() {
       .then((cats) => {
         setCategories(cats);
         if (cats.length > 0) {
-          setSelectedCategoryId(cats[0].id);
+          const preferred = queryCategory || getActiveCategory();
+          const matched = cats.find((c) => c.id === preferred);
+          setSelectedCategoryId(matched ? matched.id : cats[0].id);
         }
       })
       .catch((err) =>
         setError(err instanceof Error ? err.message : "カテゴリ定義の読み込みに失敗しました")
       )
       .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!queryCategory || categories.length === 0) return;
+    if (
+      queryCategory !== selectedCategoryId &&
+      categories.some((c) => c.id === queryCategory)
+    ) {
+      setSelectedCategoryId(queryCategory);
+      setAnswers({});
+      setError(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryCategory, categories]);
 
   const currentCategory = categories.find((c) => c.id === selectedCategoryId);
 
   const handleCategorySelect = (catId: string) => {
     setSelectedCategoryId(catId);
+    setActiveCategory(catId);
     setAnswers({});
     setError(null);
   };
@@ -74,12 +95,13 @@ export default function NewRequestPage() {
     }
   };
 
-  const renderFieldInput = (field: FormFieldSchema) => {
+  const renderFieldInput = (field: FormFieldSchema, inputId: string) => {
     const val = answers[field.id];
 
     if (field.type === "textarea") {
       return (
         <textarea
+          id={inputId}
           rows={4}
           required={field.required}
           value={typeof val === "string" ? val : ""}
@@ -93,6 +115,7 @@ export default function NewRequestPage() {
     if (field.type === "select") {
       return (
         <select
+          id={inputId}
           required={field.required}
           value={typeof val === "string" ? val : ""}
           onChange={(e) => updateAnswer(field.id, e.target.value)}
@@ -112,12 +135,14 @@ export default function NewRequestPage() {
       const selected = Array.isArray(val) ? (val as string[]) : [];
       return (
         <div className="space-y-1.5 pt-1">
-          {field.options.map((opt) => (
+          {field.options.map((opt, idx) => (
             <label
               key={opt}
+              htmlFor={`${inputId}-${idx}`}
               className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer"
             >
               <input
+                id={`${inputId}-${idx}`}
                 type="checkbox"
                 checked={selected.includes(opt)}
                 onChange={() => toggleCheckboxOption(field.id, opt)}
@@ -133,6 +158,7 @@ export default function NewRequestPage() {
     if (field.type === "date") {
       return (
         <input
+          id={inputId}
           type="date"
           required={field.required}
           value={typeof val === "string" ? val : ""}
@@ -144,6 +170,7 @@ export default function NewRequestPage() {
 
     return (
       <input
+        id={inputId}
         type="text"
         required={field.required}
         value={typeof val === "string" ? val : ""}
@@ -212,13 +239,17 @@ export default function NewRequestPage() {
           className="bg-white rounded-xl border border-slate-200 p-6 space-y-5"
         >
           <div>
-            <label className="block text-sm font-semibold text-slate-800 mb-1">
+            <label
+              htmlFor="request-title"
+              className="block text-sm font-semibold text-slate-800 mb-1"
+            >
               件名（タイトル）
               <span className="ml-1.5 text-xs text-red-600 font-normal">
                 必須
               </span>
             </label>
             <input
+              id="request-title"
               type="text"
               required
               maxLength={200}
@@ -229,27 +260,49 @@ export default function NewRequestPage() {
             />
           </div>
 
-          {currentCategory.fields.map((field) => (
-            <div key={field.id}>
-              <label className="block text-sm font-semibold text-slate-800 mb-1">
-                {field.label}
-                {field.required && (
-                  <span className="ml-1.5 text-xs text-red-600 font-normal">
-                    必須
-                  </span>
-                )}
-              </label>
-              {renderFieldInput(field)}
-            </div>
-          ))}
+          {currentCategory.fields.map((field) => {
+            const inputId = `field-${currentCategory.id}-${field.id}`;
+            if (field.type === "checkboxes") {
+              return (
+                <fieldset key={field.id}>
+                  <legend className="block text-sm font-semibold text-slate-800 mb-1">
+                    {field.label}
+                    {field.required && (
+                      <span className="ml-1.5 text-xs text-red-600 font-normal">
+                        必須
+                      </span>
+                    )}
+                  </legend>
+                  {renderFieldInput(field, inputId)}
+                </fieldset>
+              );
+            }
+            return (
+              <div key={field.id}>
+                <label
+                  htmlFor={inputId}
+                  className="block text-sm font-semibold text-slate-800 mb-1"
+                >
+                  {field.label}
+                  {field.required && (
+                    <span className="ml-1.5 text-xs text-red-600 font-normal">
+                      必須
+                    </span>
+                  )}
+                </label>
+                {renderFieldInput(field, inputId)}
+              </div>
+            );
+          })}
 
           <div>
-            <label className="block text-sm font-semibold text-slate-800 mb-1">
+            <div className="block text-sm font-semibold text-slate-800 mb-1">
               画面キャプチャ・添付ファイル（任意）
-            </label>
+            </div>
             <AttachmentUploader
               attachments={attachments}
               onChange={setAttachments}
+              onUploadingChange={setUploading}
             />
           </div>
 
@@ -262,14 +315,32 @@ export default function NewRequestPage() {
             </Link>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || uploading}
               className="px-5 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
             >
-              {submitting ? "送信中..." : "この内容で登録する"}
+              {submitting
+                ? "送信中..."
+                : uploading
+                  ? "アップロード完了待ち..."
+                  : "この内容で登録する"}
             </button>
           </div>
         </form>
       )}
     </div>
+  );
+}
+
+export default function NewRequestPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-12 text-center text-sm text-slate-500">
+          フォームを読み込み中...
+        </div>
+      }
+    >
+      <NewRequestContent />
+    </Suspense>
   );
 }

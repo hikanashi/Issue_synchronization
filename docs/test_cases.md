@@ -1,6 +1,6 @@
 # 単体テストケース仕様書
 
-本ドキュメントは、[backend/tests/test_synchronization.py](../backend/tests/test_synchronization.py) に実装されているバックエンド単体テスト（全10メソッド）について、**テスト対象（何を）・条件（どんな条件で）・期待値（期待結果は何か）**をまとめた仕様書です。
+本ドキュメントは、[backend/tests/test_synchronization.py](../backend/tests/test_synchronization.py) に実装されているバックエンド単体テスト（全11メソッド）について、**テスト対象（何を）・条件（どんな条件で）・期待値（期待結果は何か）**をまとめた仕様書です。
 
 ## 実行方法とテスト前提
 
@@ -34,7 +34,8 @@ python3 -m unittest discover -s backend/tests -v
 | **UT-07** | `test_category_and_milestone_filtering` | マイルストーン同期とカテゴリ・マイルストーン別一覧フィルタ | `feature` 要望と `bug` 要望の2件を登録し、前者に Webhook（`issues.milestoned`）でマイルストーン #12・`status:planned` を付与したうえで各フィルタを実行 | マイルストーン一覧に #12（`due_on=2027-02-28`）が登録され、マイルストーン指定・未割当指定・カテゴリ指定で該当要望のみ正しく返却されること |
 | **UT-08** | `test_webhook_hmac_verification_and_cognito_jwt_claim_extraction` | Webhook HMAC-SHA256 署名検証およびユーザー認証クレーム抽出 | 正当／不正な `X-Hub-Signature-256` 署名、API Gateway Cognito JWT クレームイベント、ローカル開発用 `Bearer dev:<email>` ヘッダを検証 | 正当署名のみ通過し不正署名で `SignatureVerificationError` を送出すること。Cognito クレームおよび開発用トークンから `email`・`name` が正しく抽出されること |
 | **UT-09** | `test_directory_category_ordering_and_duplicate_id_validation` | 分割カテゴリディレクトリの読み込み順制御・重複 ID 検知 | 一時ディレクトリに `portal.yaml` と `a_second.yaml`（`order: 20`）・`z_first.yaml`（`order: 10`）を配置して読み込み後、さらに `id: "first"` が重複する `dup.yaml` を追加して再読み込み | ファイル名順ではなく `order` 昇順で `["first", "second"]` に並ぶこと。重複 `id` 追加時は `ValueError` が送出されること |
-| **UT-10** | `test_origin_verify_header_and_webhook_repository_guard` | CloudFront オリジン検証ヘッダおよび Webhook リポジトリ一致検証 | ① `X-Origin-Verify` の期待値が空・一致・未指定・不一致の各ケース<br/>② `expected_repo_full_name="org/target-repo"` 設定時に他リポジトリ／対象リポジトリの `issues.opened` を受信 | ① 空設定は許可、一致のみ `True`、未指定・不一致は `False`<br/>② 他リポジトリは `ignored_mismatched_repository` で破棄され、対象リポジトリは大文字小文字を問わず `imported_agency_issue` で処理されること |
+| **UT-10** | `test_origin_verify_header_and_webhook_repository_guard` | CloudFront オリジン検証ヘッダおよび Webhook リポジトリ一致検証（Fail-closed） | ① `X-Origin-Verify` の期待値が空・一致・未指定・不一致の各ケース<br/>② `expected_repo_full_name="org/target-repo"` 設定時に `repository` 欠落・他リポジトリ・対象リポジトリの `issues.opened` を受信 | ① 空設定は許可、一致のみ `True`、未指定・不一致は `False`<br/>② `repository` 欠落・他リポジトリは `ignored_mismatched_repository` で破棄され、対象リポジトリのみ処理されること |
+| **UT-11** | `test_attachment_authorization_and_marker_spoofing_and_visibility_race` | 添付 ID 認可・偽装マーカー防止・非表示化競合保護・画像ダウンロードホスト制限・サイズ/形式上限 | ① 未発行／他ユーザー／消費済み `attachment_id`<br/>② 既存マーカーをコピーした別 Issue 番号<br/>③ 顧客コメント投稿中に `unlabeled` 非表示化が発生<br/>④ 外部／HTTP 画像 URL<br/>⑤ 許可外 MIME／上限超過バイトの `store_bytes` | ① `ValidationError` 送出<br/>② 元要望は非表示化されない<br/>③ `is_visible=False` を維持しつつ `comment_count=1` に更新<br/>④ 外部・非 HTTPS は `False`<br/>⑤ `ValidationError` 送出 |
 
 ---
 

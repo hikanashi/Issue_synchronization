@@ -4,6 +4,7 @@ import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { fetchRequestDetail, postComment } from "@/lib/api";
+import { setActiveCategory } from "@/lib/categorySelection";
 import type { Attachment, RequestDetail } from "@/lib/types";
 import { StatusBadge } from "@/components/StatusBadge";
 import { MarkdownView } from "@/components/MarkdownView";
@@ -71,6 +72,7 @@ function RequestDetailContent() {
   const [commentBody, setCommentBody] = useState("");
   const [commentAttachments, setCommentAttachments] = useState<Attachment[]>([]);
   const [posting, setPosting] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   const loadDetail = useCallback(async () => {
     if (!requestId) {
@@ -83,6 +85,7 @@ function RequestDetailContent() {
     try {
       const data = await fetchRequestDetail(requestId);
       setDetail(data);
+      setActiveCategory(data.category_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "要望詳細の取得に失敗しました");
     } finally {
@@ -258,17 +261,23 @@ function RequestDetailContent() {
           <AttachmentUploader
             attachments={commentAttachments}
             onChange={setCommentAttachments}
+            onUploadingChange={setUploading}
           />
           <div className="flex justify-end">
             <button
               type="submit"
               disabled={
                 posting ||
+                uploading ||
                 (!commentBody.trim() && commentAttachments.length === 0)
               }
               className="px-5 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
             >
-              {posting ? "送信中..." : "コメントを送信"}
+              {posting
+                ? "送信中..."
+                : uploading
+                  ? "アップロード完了待ち..."
+                  : "コメントを送信"}
             </button>
           </div>
         </form>

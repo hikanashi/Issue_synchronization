@@ -164,3 +164,30 @@ class MilestoneRecord:
             due_on=data.get("due_on"),
             updated_at=str(data.get("updated_at", utc_now_iso())),
         )
+
+
+@dataclass
+class IssuedAttachmentRecord:
+    attachment: AttachmentMeta
+    owner_sub: str
+    consumed: bool = False
+    created_at: str = field(default_factory=utc_now_iso)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "request_id": f"att#{self.attachment.attachment_id}",
+            "record_type": "issued_attachment",
+            "attachment": self.attachment.to_dict(),
+            "owner_sub": self.owner_sub,
+            "consumed": self.consumed,
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> IssuedAttachmentRecord:
+        return cls(
+            attachment=AttachmentMeta.from_dict(data["attachment"]),
+            owner_sub=str(data["owner_sub"]),
+            consumed=bool(data.get("consumed", False)),
+            created_at=str(data.get("created_at", utc_now_iso())),
+        )

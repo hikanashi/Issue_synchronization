@@ -15,10 +15,10 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.auth import extract_user_from_apigw_event, verify_origin_header
-from app.config import load_portal_config
+from app.config import _minimal_yaml_load, load_portal_config
 from app.domain import NotFoundError, SignatureVerificationError, ValidationError
 from app.repositories.store import InMemoryRepository
-from app.services.github_client import DownloadedAsset, FakeGitHubClient
+from app.services.github_client import DownloadedAsset, FakeGitHubClient, GitHubAppClient
 from app.services.portal_service import PortalService
 from app.services.s3_attachments import InMemoryAttachmentService
 from app.services.webhook_sync import WebhookSyncService, verify_github_signature
@@ -49,7 +49,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
 
         対象: load_portal_config() および PortalService.list_categories()
         条件: config/（portal.yaml + categories/*.yaml）を読み込んだ状態で呼び出す
-        期待値: feature, bug, question の3カテゴリが順序通り取得でき、必須属性・型定義が一致する
+        期待値: feature, bug, question の3カテゴリが順序通り取得でき、必須属性・型定義・ステータスマッピングが一致する
         """
         cats = self.portal.list_categories()
         self.assertEqual([c["id"] for c in cats], ["feature", "bug", "question"])
@@ -58,18 +58,20 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertTrue(feature_fields["background"]["required"])
         self.assertEqual(feature_fields["priority"]["type"], "select")
         self.assertEqual(feature_fields["target_users"]["type"], "checkboxes")
+        self.assertIn("status:in-review", self.config.status_label_mapping)
 
     def test_create_request_converts_form_to_markdown_and_creates_ghe_issue(self) -> None:
         """[UT-02] 要望登録時の添付紐づけ・Markdown変換・GHEC Issue自動起票.
 
         対象: PortalService.create_presigned_upload() / create_request() / markdown_converter
-        条件: PNG画像の署名付きアップロード情報を添付し、featureカテゴリの全項目を入力して登録
-        期待値: status=open(受付済)・署名付きGET URL付きで保存され、GHECにラベル・整形済みMarkdown・IDマーカー付きIssueが1件作成される
+        条件: サーバー発行済みのPNG画像IDを添付し、featureカテゴリの全項目を入力して登録
+        期待値: status=open(受付済)・署名付きGET URL付き(s3_key非公開)で保存され、GHECにラベル・整形済みMarkdown・originマーカー付きIssueが1件作成される
         """
         upload = self.portal.create_presigned_upload(
             filename="screen capture.png",
             content_type="image/png",
             size_bytes=204800,
+            user_sub="sub-tanaka",
         )
         created = self.portal.create_request(
             title="CSV一括エクスポート機能の追加",
@@ -81,15 +83,18 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 "target_users": ["一般利用者", "管理者・承認者"],
                 "desired_date": "2027-03-31",
             },
-            attachments=[upload.attachment],
+            attachment_ids=[upload.attachment.attachment_id],
             user_email="tanaka@customer.co.jp",
             user_name="田中 太郎",
+            user_sub="sub-tanaka",
         )
 
+        self.assertEqual(created["request_id"], "req_101")
         self.assertEqual(created["category_id"], "feature")
         self.assertEqual(created["status"], "open")
         self.assertEqual(created["status_label"], "受付済")
         self.assertEqual(len(created["attachments"]), 1)
+        self.assertNotIn("s3_key", created["attachments"][0])
         self.assertIn("https://example-s3.local/get/", created["attachments"][0]["download_url"])
 
         # Verify GHEC issue creation & Markdown conversion
@@ -101,7 +106,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertIn("毎月手作業でデータを集計しており時間がかかっている", gh_issue["body"])
         self.assertIn("- [x] 一般利用者", gh_issue["body"])
         self.assertIn("### 添付ファイル", gh_issue["body"])
-        self.assertIn(f"<!-- portal-request-id: {created['request_id']} -->", gh_issue["body"])
+        self.assertIn("<!-- portal-origin: portal -->", gh_issue["body"])
 
     def test_form_validation_rejects_missing_required_or_invalid_option(self) -> None:
         """[UT-03] 必須項目不足・不正選択肢に対するフォームバリデーション.
@@ -114,10 +119,11 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             self.portal.create_request(
                 title="入力不足テスト",
                 category_id="bug",
-                answers={"screen": "ログイン画面"},  # missing steps, expected_and_actual, severity
-                attachments=[],
+                answers={"screen": "ログイン画面"},
+                attachment_ids=[],
                 user_email="tanaka@customer.co.jp",
                 user_name="田中",
+                user_sub="sub-tanaka",
             )
 
         with self.assertRaises(ValidationError):
@@ -129,19 +135,19 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                     "proposal": "提案",
                     "priority": "存在しない優先度",
                 },
-                attachments=[],
+                attachment_ids=[],
                 user_email="tanaka@customer.co.jp",
                 user_name="田中",
+                user_sub="sub-tanaka",
             )
 
     def test_internal_non_portal_issues_are_never_exposed_to_customers(self) -> None:
         """[UT-04] 非公開・社内Issueのホワイトリスト遮断（漏洩防止）.
 
         対象: WebhookSyncService.handle_event("issues", ...)
-        条件: (1) customer-portalなしの社内Issue (2) category:bugのみでcustomer-portalなしのIssueを受信
-        期待値: どちらも ignored_non_portal_issue として破棄され、顧客要望一覧が空のままとなる
+        条件: (1) customer-portalなしの社内Issue (2) category:bugのみでcustomer-portalなしのIssue (3) 未追跡Issueのdeletedイベントを受信
+        期待値: いずれも破棄され、顧客要望一覧が空のままとなる
         """
-        # 1. Internal dev task without customer-portal label
         res1 = self.webhook.handle_event(
             "issues",
             {
@@ -157,7 +163,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         )
         self.assertEqual(res1["action"], "ignored_non_portal_issue")
 
-        # 2. Issue with category:bug label ONLY (missing customer-portal opt-in label)
         res2 = self.webhook.handle_event(
             "issues",
             {
@@ -172,16 +177,38 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(res2["action"], "ignored_non_portal_issue")
+
+        res3 = self.webhook.handle_event(
+            "issues",
+            {
+                "action": "deleted",
+                "issue": {
+                    "number": 1001,
+                    "title": "削除済み代理Issue",
+                    "state": "closed",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:bug"},
+                    ],
+                },
+            },
+        )
+        self.assertEqual(res3["action"], "ignored_deleted_untracked_issue")
         self.assertEqual(self.portal.list_requests(), [])
 
-    def test_agency_created_issue_and_unlabel_hiding(self) -> None:
-        """[UT-05] GHEC代理起票Issueの取り込みとラベル解除時の即時非表示化.
+    def test_agency_created_issue_edit_and_unlabel_hiding(self) -> None:
+        """[UT-05] GHEC代理起票Issueの取り込み・本文編集同期・ラベル解除時の即時非表示化.
 
         対象: WebhookSyncService.handle_event("issues", ...) / PortalService.get_request_detail()
-        条件: (1) customer-portal + category:question + status:in-review付きIssueをopenedで受信 (2) customer-portal解除をunlabeledで受信
-        期待値: (1) imported_agency_issueで取り込まれHTMLコメントが除去される (2) hidden_requestとなり一覧から消え詳細取得でNotFoundError
+        条件: (1) 両ラベル付きIssueをopenedで受信 (2) editedで本文更新 (3) categoryラベル解除 (4) customer-portal解除
+        期待値: 本文と添付が置換更新され、必須ラベルのどちらか一方が欠けた時点で即時非表示化される
         """
-        # Developer creates an issue on GHEC with both customer-portal + category:question
+        ghe_img_1 = "https://github.enterprise.local/user-attachments/assets/old"
+        self.github.assets[ghe_img_1] = DownloadedAsset(
+            data=b"\x89PNG\r\n\x1a\nold",
+            content_type="image/png",
+            filename="old.png",
+        )
         res = self.webhook.handle_event(
             "issues",
             {
@@ -189,7 +216,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 "issue": {
                     "number": 205,
                     "title": "定例会で受領した権限設定のご質問",
-                    "body": "<!-- internal memo -->\n管理画面でのロール付与手順について回答予定。",
+                    "body": f"<!-- internal memo -->\n管理画面でのロール付与手順について回答予定。\n![旧図]({ghe_img_1})",
                     "state": "open",
                     "labels": [
                         {"name": "customer-portal"},
@@ -201,36 +228,60 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         )
         self.assertEqual(res["action"], "imported_agency_issue")
         req_id = res["request_id"]
+        self.assertEqual(req_id, "req_205")
 
         detail = self.portal.get_request_detail(req_id)
         self.assertEqual(detail["status"], "in_review")
         self.assertEqual(detail["status_label"], "検討中")
         self.assertNotIn("internal memo", detail["customer_markdown"])
+        self.assertEqual(len(detail["attachments"]), 1)
 
-        # If developer removes customer-portal label, request immediately disappears from portal
-        hide_res = self.webhook.handle_event(
+        # Editing agency issue body replaces markdown & clears removed image attachments
+        edit_res = self.webhook.handle_event(
+            "issues",
+            {
+                "action": "edited",
+                "issue": {
+                    "number": 205,
+                    "title": "定例会で受領した権限設定のご質問（修正）",
+                    "body": "修正後の説明本文（旧画像は削除済み）。",
+                    "state": "open",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:question"},
+                    ],
+                },
+            },
+        )
+        self.assertEqual(edit_res["action"], "updated_request")
+        detail_edited = self.portal.get_request_detail(req_id)
+        self.assertIn("修正後の説明本文", detail_edited["customer_markdown"])
+        self.assertEqual(detail_edited["attachments"], [])
+
+        # Removing category label hides request immediately (two-label whitelist)
+        hide_cat_res = self.webhook.handle_event(
             "issues",
             {
                 "action": "unlabeled",
                 "issue": {
                     "number": 205,
-                    "title": "定例会で受領した権限設定のご質問",
+                    "title": "定例会で受領した権限設定のご質問（修正）",
                     "state": "open",
-                    "labels": [{"name": "category:question"}],
+                    "labels": [{"name": "customer-portal"}],
                 },
             },
         )
-        self.assertEqual(hide_res["action"], "hidden_request")
+        self.assertEqual(hide_cat_res["action"], "hidden_request")
         self.assertEqual(self.portal.list_requests(), [])
         with self.assertRaises(NotFoundError):
             self.portal.get_request_detail(req_id)
 
     def test_bidirectional_comments_opt_in_and_private_image_mirroring(self) -> None:
-        """[UT-06] 双方向コメント同期・エコー抑止・Opt-in公開・非公開画像S3複製・取消.
+        """[UT-06] 双方向コメント同期・エコー抑止・Opt-in公開・画像置換・削除同期・非表示中取消.
 
         対象: PortalService.add_customer_comment() / WebhookSyncService.handle_event("issue_comment", ...)
-        条件: 顧客コメント投稿・そのWebhookエコー・社内コメント・/public+非公開GHEC画像コメント・編集で/public削除を順に処理
-        期待値: エコー二重登録防止、社内コメント無視、/public除去とS3複製URL置換、編集削除時の即時非公開化が行われる
+        条件: 顧客コメント投稿・エコー・社内コメント・/public+画像コメント・画像削除編集・非表示中/public削除・顧客コメント削除を順に処理
+        期待値: エコー二重登録防止、社内コメント無視、画像置換、非表示中でも削除/取消が反映され再公開時に復活しない
         """
         created = self.portal.create_request(
             title="月次帳票のレイアウト確認",
@@ -239,22 +290,24 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 "target_feature": "月次レポート",
                 "question_detail": "合計欄の計算式を教えてください",
             },
-            attachments=[],
+            attachment_ids=[],
             user_email="user@customer.co.jp",
             user_name="佐藤 花子",
+            user_sub="sub-sato",
         )
         req_id = created["request_id"]
         issue_number = self.github.created_issues[0]["number"]
 
         # 1. Customer posts a comment from Web portal -> synced to GHEC
-        self.portal.add_customer_comment(
+        cust_cmt = self.portal.add_customer_comment(
             request_id=req_id,
             body="補足です。2026年12月分の帳票で確認しています。",
-            attachments=[],
+            attachment_ids=[],
             user_email="user@customer.co.jp",
             user_name="佐藤 花子",
+            user_sub="sub-sato",
         )
-        self.assertEqual(len(self.github.created_comments), 1)
+        self.assertEqual(cust_cmt["comment_id"], "gh_5001")
         echo_body = self.github.created_comments[0]["body"]
 
         # Webhook echo of customer's own comment must be ignored (no duplicate!)
@@ -297,10 +350,12 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 "comment": {
                     "id": 6002,
                     "body": f"/public ご質問ありがとうございます。以下の図の通り集計しております。\n![集計図]({ghe_img_url})",
+                    "created_at": "2026-12-29T00:00:02Z",
                 },
             },
         )
         self.assertEqual(pub_res["action"], "synced_public_comment")
+        self.assertEqual(pub_res["comment_id"], "gh_6002")
 
         detail = self.portal.get_request_detail(req_id)
         self.assertEqual(len(detail["comments"]), 2)
@@ -311,21 +366,73 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertIn("https://example-s3.local/get/github-mirror/", dev_comment["body"])
         self.assertEqual(len(dev_comment["attachments"]), 1)
 
-        # 4. If developer edits comment and removes `/public`, comment is retracted immediately
-        retract_res = self.webhook.handle_event(
+        # 4. Editing public comment to remove image replaces attachments list
+        edit_img_res = self.webhook.handle_event(
             "issue_comment",
             {
                 "action": "edited",
                 "issue": {"number": issue_number},
                 "comment": {
                     "id": 6002,
-                    "body": "一旦社内確認に戻します",
+                    "body": "/public 画像を削除した更新テキストです。",
                 },
             },
         )
+        self.assertEqual(edit_img_res["action"], "updated_public_comment")
+        detail_no_img = self.portal.get_request_detail(req_id)
+        self.assertEqual(detail_no_img["comments"][1]["attachments"], [])
+
+        # 5. Hide request, then retract dev comment AND delete customer comment while hidden
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "unlabeled",
+                "issue": {
+                    "number": issue_number,
+                    "title": "月次帳票のレイアウト確認",
+                    "state": "open",
+                    "labels": [{"name": "category:question"}],
+                },
+            },
+        )
+        retract_res = self.webhook.handle_event(
+            "issue_comment",
+            {
+                "action": "edited",
+                "issue": {"number": issue_number},
+                "comment": {"id": 6002, "body": "一旦社内確認に戻します"},
+            },
+        )
         self.assertEqual(retract_res["action"], "retracted_public_comment")
+
+        del_cust_res = self.webhook.handle_event(
+            "issue_comment",
+            {
+                "action": "deleted",
+                "issue": {"number": issue_number},
+                "comment": {"id": 5001, "body": echo_body},
+            },
+        )
+        self.assertEqual(del_cust_res["action"], "deleted_public_comment")
+
+        # Re-label request -> both deleted/retracted comments must stay gone
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "labeled",
+                "issue": {
+                    "number": issue_number,
+                    "title": "月次帳票のレイアウト確認",
+                    "state": "open",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:question"},
+                    ],
+                },
+            },
+        )
         detail_after = self.portal.get_request_detail(req_id)
-        self.assertEqual(len(detail_after["comments"]), 1)
+        self.assertEqual(detail_after["comments"], [])
 
     def test_category_and_milestone_filtering(self) -> None:
         """[UT-07] マイルストーン同期とカテゴリ・マイルストーン別一覧フィルタ.
@@ -342,9 +449,10 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 "proposal": "1秒以内にしたい",
                 "priority": "高（業務遂行に大きな支障あり）",
             },
-            attachments=[],
+            attachment_ids=[],
             user_email="a@customer.co.jp",
             user_name="担当者A",
+            user_sub="sub-a",
         )
         r2 = self.portal.create_request(
             title="印刷時の文字切れ",
@@ -355,12 +463,12 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 "expected_and_actual": "右端が切れる",
                 "severity": "中・低（表示崩れや軽微な不具合）",
             },
-            attachments=[],
+            attachment_ids=[],
             user_email="b@customer.co.jp",
             user_name="担当者B",
+            user_sub="sub-b",
         )
 
-        # Assign milestone v1.4.0 to issue #101 (r1) via webhook
         self.webhook.handle_event(
             "issues",
             {
@@ -438,7 +546,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertEqual(user.email, "yamada@customer.co.jp")
         self.assertEqual(user.name, "山田 次郎")
 
-        # Docker Compose local dev auth token extraction
         dev_user = extract_user_from_apigw_event(
             None,
             allow_local_dev_fallback=True,
@@ -452,10 +559,20 @@ class IssueSynchronizationTestCase(unittest.TestCase):
     def test_directory_category_ordering_and_duplicate_id_validation(self) -> None:
         """[UT-09] 分割カテゴリ設定ディレクトリのorder順ソートと重複ID検証.
 
-        対象: load_portal_config()
-        条件: 一時ディレクトリにportal.yamlとorder逆順のカテゴリYAMLを配置後、重複idのYAMLを追加して再読み込み
-        期待値: order昇順(["first", "second"])で読み込まれ、重複id追加時はValueErrorが送出される
+        対象: load_portal_config() / _minimal_yaml_load()
+        条件: 一時ディレクトリにportal.yaml（引用符内コロン付き）とorder逆順のカテゴリYAML（fields: []）を配置後、重複idのYAMLを追加
+        期待値: order昇順(["first", "second"])・空リスト・引用符キーが正しく解釈され、重複id追加時はValueErrorが送出される
         """
+        parsed = _minimal_yaml_load(
+            'status_label_mapping:\n'
+            '  "status:in-review":\n'
+            '    id: "in_review"\n'
+            '    label: "検討中"\n'
+            'fields: []\n'
+        )
+        self.assertIn("status:in-review", parsed["status_label_mapping"])
+        self.assertEqual(parsed["fields"], [])
+
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             cats_dir = root / "categories"
@@ -467,7 +584,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 '  - "/pub"\n',
                 encoding="utf-8",
             )
-            # Deliberately name file "a_second.yaml" with higher order than "z_first.yaml"
             (cats_dir / "a_second.yaml").write_text(
                 'id: "second"\n'
                 "order: 20\n"
@@ -489,8 +605,8 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             self.assertEqual(cfg.portal_label, "custom-portal")
             self.assertEqual(cfg.public_comment_prefixes, ["/pub"])
             self.assertEqual([c.id for c in cfg.categories], ["first", "second"])
+            self.assertEqual(cfg.categories[0].fields, [])
 
-            # Duplicate id across files must raise ValueError
             (cats_dir / "dup.yaml").write_text(
                 'id: "first"\n'
                 "order: 30\n"
@@ -503,19 +619,17 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 load_portal_config(root)
 
     def test_origin_verify_header_and_webhook_repository_guard(self) -> None:
-        """[UT-10] CloudFrontオリジン検証ヘッダおよびWebhookリポジトリ名一致検証.
+        """[UT-10] CloudFrontオリジン検証ヘッダおよびWebhookリポジトリ名一致検証（Fail-closed）.
 
         対象: verify_origin_header() / WebhookSyncService.handle_event()
-        条件: (1) X-Origin-Verify期待値が空・一致・不一致・未指定 (2) expected_repo_full_name指定時に他リポジトリ/対象リポジトリのWebhookを受信
-        期待値: (1) 空設定は許可、一致のみTrue、未指定・不一致はFalse (2) 他リポジトリはignored_mismatched_repositoryで無視、対象リポジトリは処理される
+        条件: (1) X-Origin-Verify期待値が空・一致・不一致・未指定 (2) repository欠落・他リポジトリ・正規リポジトリのWebhookを受信
+        期待値: (1) 空設定は許可、一致のみTrue、未指定・不一致はFalse (2) repository欠落・不一致は無視され正規のみ処理される
         """
-        # 1. X-Origin-Verify header validation
         self.assertTrue(verify_origin_header(None, ""))
         self.assertTrue(verify_origin_header("cf-secret-123", "cf-secret-123"))
         self.assertFalse(verify_origin_header(None, "cf-secret-123"))
         self.assertFalse(verify_origin_header("wrong-secret", "cf-secret-123"))
 
-        # 2. Webhook repository.full_name validation
         guarded_webhook = WebhookSyncService(
             portal_config=self.config,
             repository=self.repo,
@@ -523,6 +637,23 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             attachment_storage=self.attachments,
             expected_repo_full_name="org/target-repo",
         )
+        missing_repo_res = guarded_webhook.handle_event(
+            "issues",
+            {
+                "action": "opened",
+                "issue": {
+                    "number": 299,
+                    "title": "repository欠落Webhook",
+                    "state": "open",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:feature"},
+                    ],
+                },
+            },
+        )
+        self.assertEqual(missing_repo_res["action"], "ignored_mismatched_repository")
+
         mismatched_res = guarded_webhook.handle_event(
             "issues",
             {
@@ -559,6 +690,125 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(matched_res["action"], "imported_agency_issue")
+
+    def test_attachment_authorization_and_marker_spoofing_and_visibility_race(self) -> None:
+        """[UT-11] 添付ID認可・マーカー偽装防止・並行非表示化の保護・信頼ホスト検証.
+
+        対象: PortalService._consume_attachments() / WebhookSyncService._find_tracked_request() / update_request_comment_count() / GitHubAppClient.is_trusted_asset_url()
+        条件: (1) 未発行・別ユーザー・再利用attachment_id (2) 既存マーカーをコピーした別Issue番号 (3) コメント処理中の非表示化レース (4) 外部画像ホストURL
+        期待値: 不正添付はValidationError、偽装マーカーで元要望は隠れない、非表示化が巻き戻されない、外部ホストはFalse
+        """
+        # 1. Server-issued attachment authorization (unissued / cross-user / replay)
+        with self.assertRaises(ValidationError):
+            self.portal.create_request(
+                title="未発行添付テスト",
+                category_id="question",
+                answers={"target_feature": "画面", "question_detail": "詳細"},
+                attachment_ids=["forged-id"],
+                user_email="a@example.com",
+                user_name="A",
+                user_sub="sub-a",
+            )
+
+        issued = self.portal.create_presigned_upload(
+            filename="secret.png",
+            content_type="image/png",
+            size_bytes=1234,
+            user_sub="sub-owner",
+        )
+        with self.assertRaises(ValidationError):
+            self.portal.create_request(
+                title="他ユーザー添付流用",
+                category_id="question",
+                answers={"target_feature": "画面", "question_detail": "詳細"},
+                attachment_ids=[issued.attachment.attachment_id],
+                user_email="b@example.com",
+                user_name="B",
+                user_sub="sub-other",
+            )
+
+        created = self.portal.create_request(
+            title="正規添付",
+            category_id="question",
+            answers={"target_feature": "画面", "question_detail": "詳細"},
+            attachment_ids=[issued.attachment.attachment_id],
+            user_email="owner@example.com",
+            user_name="Owner",
+            user_sub="sub-owner",
+        )
+        # Replaying consumed attachment_id must fail
+        with self.assertRaises(ValidationError):
+            self.portal.add_customer_comment(
+                request_id=created["request_id"],
+                body="再利用",
+                attachment_ids=[issued.attachment.attachment_id],
+                user_email="owner@example.com",
+                user_name="Owner",
+                user_sub="sub-owner",
+            )
+
+        # 2. Copied portal marker on a different Issue number must NOT hide original request
+        spoof_res = self.webhook.handle_event(
+            "issues",
+            {
+                "action": "unlabeled",
+                "issue": {
+                    "number": 9999,
+                    "title": "コピーされた別Issue",
+                    "body": f"<!-- portal-request-id: {created['request_id']} -->",
+                    "state": "open",
+                    "labels": [{"name": "category:question"}],
+                },
+            },
+        )
+        self.assertEqual(spoof_res["action"], "ignored_non_portal_issue")
+        self.assertTrue(self.repo.get_request(created["request_id"]).is_visible)
+
+        # 3. Field-specific comment_count update must NOT undo concurrent visibility revocation
+        orig_create_comment = self.github.create_issue_comment
+
+        def hide_during_comment(*, issue_number: int, body: str):
+            res = orig_create_comment(issue_number=issue_number, body=body)
+            self.repo.set_request_visibility(created["request_id"], False, "2026-12-29T01:00:00Z")
+            return res
+
+        self.github.create_issue_comment = hide_during_comment  # type: ignore[method-assign]
+        self.portal.add_customer_comment(
+            request_id=created["request_id"],
+            body="レーステストコメント",
+            attachment_ids=[],
+            user_email="owner@example.com",
+            user_name="Owner",
+            user_sub="sub-owner",
+        )
+        after_race = self.repo.get_request(created["request_id"])
+        self.assertIsNotNone(after_race)
+        assert after_race is not None
+        self.assertFalse(after_race.is_visible)
+        self.assertEqual(after_race.comment_count, 1)
+
+        # 4. GitHub asset download host allowlist
+        gh_client = GitHubAppClient(
+            api_base_url="https://api.github.com",
+            repo_owner="org",
+            repo_name="repo",
+            static_token="dummy",
+        )
+        self.assertTrue(gh_client.is_trusted_asset_url("https://github.com/user-attachments/assets/123"))
+        self.assertTrue(gh_client.is_trusted_asset_url("https://private-user-images.githubusercontent.com/abc.png"))
+        self.assertFalse(gh_client.is_trusted_asset_url("https://evil.example.com/track.png"))
+        self.assertFalse(gh_client.is_trusted_asset_url("http://github.com/user-attachments/assets/123"))
+
+        # 5. store_bytes enforces MIME type and max_bytes limits
+        with self.assertRaises(ValidationError):
+            self.attachments.store_bytes(
+                filename="bad.html", content_type="text/html", data=b"<script>alert(1)</script>"
+            )
+        tiny_storage = InMemoryAttachmentService(max_bytes=4)
+        with self.assertRaises(ValidationError):
+            tiny_storage.store_bytes(
+                filename="big.png", content_type="image/png", data=b"12345"
+            )
 
 
 if __name__ == "__main__":

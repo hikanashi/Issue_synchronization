@@ -8,6 +8,7 @@ from typing import Any
 from app.config import CategorySchema, FormFieldSchema
 from app.domain import AttachmentMeta, ValidationError
 
+PORTAL_ORIGIN_MARKER = "<!-- portal-origin: portal -->"
 PORTAL_REQUEST_MARKER_PREFIX = "<!-- portal-request-id:"
 PORTAL_COMMENT_MARKER_PREFIX = "<!-- portal-comment-id:"
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -117,6 +118,7 @@ def render_github_issue_markdown(
     )
 
     lines: list[str] = [
+        PORTAL_ORIGIN_MARKER,
         f"{PORTAL_REQUEST_MARKER_PREFIX} {request_id} -->",
         "## 顧客要望ポータルからの起票",
         "",
@@ -178,6 +180,12 @@ def render_github_customer_comment(
             else:
                 lines.append(f"- `{att.filename}` (ID: `{att.attachment_id}`)")
     return "\n".join(lines)
+
+
+def is_portal_origin_issue(issue_body: str | None) -> bool:
+    if not issue_body:
+        return False
+    return PORTAL_ORIGIN_MARKER in issue_body
 
 
 def extract_portal_request_id(issue_body: str | None) -> str | None:

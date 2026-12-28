@@ -4,13 +4,19 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  AUTH_SESSION_CLEARED_EVENT,
   AuthSession,
   devSignIn,
-  getStoredSession,
   isDevAuthEnabled,
+  restoreValidSession,
   signOutAndRedirect,
   startHostedUiLogin,
 } from "@/lib/auth";
+import {
+  ACTIVE_CATEGORY_EVENT,
+  buildNewRequestHref,
+  getActiveCategory,
+} from "@/lib/categorySelection";
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -21,12 +27,47 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [initialized, setInitialized] = useState(false);
   const [redirectError, setRedirectError] = useState<string | null>(null);
   const [devEmail, setDevEmail] = useState("customer@example.com");
+  const [activeCategory, setActiveCategoryState] = useState("");
   const redirectTriggeredRef = useRef(false);
 
   useEffect(() => {
+    setActiveCategoryState(getActiveCategory());
+    const handleCategoryChange = (ev: Event) => {
+      const custom = ev as CustomEvent<string>;
+      setActiveCategoryState(
+        typeof custom.detail === "string" ? custom.detail : getActiveCategory()
+      );
+    };
+    window.addEventListener(ACTIVE_CATEGORY_EVENT, handleCategoryChange);
+    return () => {
+      window.removeEventListener(ACTIVE_CATEGORY_EVENT, handleCategoryChange);
+    };
+  }, [pathname]);
+
+  useEffect(() => {
     if (isCallbackRoute) return;
-    setSession(getStoredSession());
-    setInitialized(true);
+    let active = true;
+    restoreValidSession()
+      .then((restored) => {
+        if (!active) return;
+        setSession(restored);
+        setInitialized(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSession(null);
+        setInitialized(true);
+      });
+
+    const handleSessionCleared = () => {
+      redirectTriggeredRef.current = false;
+      setSession(null);
+    };
+    window.addEventListener(AUTH_SESSION_CLEARED_EVENT, handleSessionCleared);
+    return () => {
+      active = false;
+      window.removeEventListener(AUTH_SESSION_CLEARED_EVENT, handleSessionCleared);
+    };
   }, [isCallbackRoute]);
 
   useEffect(() => {
@@ -145,7 +186,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 要望・マイルストーン一覧
               </Link>
               <Link
-                href="/new"
+                href={buildNewRequestHref(activeCategory)}
                 className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
               >
                 ＋ 新規要望を登録

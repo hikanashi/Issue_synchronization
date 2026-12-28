@@ -39,33 +39,16 @@ from app.ssm import get_ssm_parameter
 # --- Pydantic API Schemas ---
 
 
-class AttachmentInput(BaseModel):
-    attachment_id: str
-    filename: str
-    content_type: str
-    s3_key: str
-    size_bytes: int = 0
-
-    def to_domain(self) -> AttachmentMeta:
-        return AttachmentMeta(
-            attachment_id=self.attachment_id,
-            filename=self.filename,
-            content_type=self.content_type,
-            s3_key=self.s3_key,
-            size_bytes=self.size_bytes,
-        )
-
-
 class CreateRequestPayload(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     category_id: str
     answers: dict[str, Any] = Field(default_factory=dict)
-    attachments: list[AttachmentInput] = Field(default_factory=list)
+    attachment_ids: list[str] = Field(default_factory=list)
 
 
 class CreateCommentPayload(BaseModel):
     body: str = ""
-    attachments: list[AttachmentInput] = Field(default_factory=list)
+    attachment_ids: list[str] = Field(default_factory=list)
 
 
 class PresignUploadPayload(BaseModel):
@@ -124,6 +107,7 @@ def get_github_client() -> GitHubClient:
             repo_owner=s.github_repo_owner,
             repo_name=s.github_repo_name,
             static_token=s.github_static_token,
+            max_attachment_bytes=s.max_attachment_bytes,
         )
     return GitHubAppClient(
         api_base_url=s.github_api_base_url,
@@ -136,6 +120,7 @@ def get_github_client() -> GitHubClient:
         private_key_pem=get_ssm_parameter(
             s.ssm_github_private_key_param, s.aws_region
         ),
+        max_attachment_bytes=s.max_attachment_bytes,
     )
 
 
@@ -285,9 +270,10 @@ def api_create_request(
             title=payload.title,
             category_id=payload.category_id,
             answers=payload.answers,
-            attachments=[a.to_domain() for a in payload.attachments],
+            attachment_ids=payload.attachment_ids,
             user_email=user.email,
             user_name=user.name,
+            user_sub=user.sub,
         )
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -316,9 +302,10 @@ def api_create_comment(
         return service.add_customer_comment(
             request_id=request_id,
             body=payload.body,
-            attachments=[a.to_domain() for a in payload.attachments],
+            attachment_ids=payload.attachment_ids,
             user_email=user.email,
             user_name=user.name,
+            user_sub=user.sub,
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -329,7 +316,7 @@ def api_create_comment(
 @app.post("/api/attachments/presign")
 def api_presign_upload(
     payload: PresignUploadPayload,
-    _user: AuthenticatedUser = Depends(require_current_user),
+    user: AuthenticatedUser = Depends(require_current_user),
     service: PortalService = Depends(get_portal_service),
 ) -> dict[str, Any]:
     try:
@@ -337,11 +324,14 @@ def api_presign_upload(
             filename=payload.filename,
             content_type=payload.content_type,
             size_bytes=payload.size_bytes,
+            user_sub=user.sub,
         )
+        attachment_dict = res.attachment.to_dict()
+        attachment_dict.pop("s3_key", None)
         return {
             "upload_url": res.upload_url,
             "expires_in": res.expires_in,
-            "attachment": res.attachment.to_dict(),
+            "attachment": attachment_dict,
         }
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

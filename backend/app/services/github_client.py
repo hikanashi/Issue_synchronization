@@ -5,6 +5,23 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import urljoin, urlparse
+
+ALLOWED_IMAGE_CONTENT_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+}
+
+TRUSTED_GITHUB_HOST_SUFFIXES = (
+    ".githubusercontent.com",
+    ".ghe.com",
+)
+TRUSTED_GITHUB_EXACT_HOSTS = {
+    "github.com",
+    "api.github.com",
+}
 
 
 @dataclass(frozen=True)
@@ -51,6 +68,7 @@ class GitHubAppClient:
         installation_id: str = "",
         private_key_pem: str = "",
         static_token: str = "",
+        max_attachment_bytes: int = 10 * 1024 * 1024,
     ) -> None:
         self.api_base_url = api_base_url.rstrip("/")
         self.repo_owner = repo_owner
@@ -59,8 +77,52 @@ class GitHubAppClient:
         self.installation_id = installation_id
         self.private_key_pem = private_key_pem
         self.static_token = static_token.strip()
+        self.max_attachment_bytes = max_attachment_bytes
         self._cached_token: str | None = None
         self._token_expires_at: float = 0.0
+
+    def _trusted_hosts(self) -> set[str]:
+        parsed = urlparse(self.api_base_url)
+        hosts = set(TRUSTED_GITHUB_EXACT_HOSTS)
+        if parsed.hostname:
+            api_host = parsed.hostname.lower()
+            hosts.add(api_host)
+            if api_host.startswith("api."):
+                hosts.add(api_host[4:])
+        return hosts
+
+    def is_trusted_asset_url(self, url: str, *, allow_redirect_https: bool = False) -> bool:
+        """Allow only trusted GitHub asset origins (or exact api_base_url origin for local mock)."""
+        try:
+            parsed = urlparse(url)
+            api_parsed = urlparse(self.api_base_url)
+        except ValueError:
+            return False
+
+        if not parsed.hostname:
+            return False
+        host = parsed.hostname.lower()
+        scheme = parsed.scheme.lower()
+
+        # Local mock support: allow exact scheme + host + port of configured api_base_url
+        if (
+            api_parsed.hostname
+            and scheme == api_parsed.scheme.lower()
+            and host == api_parsed.hostname.lower()
+            and parsed.port == api_parsed.port
+        ):
+            return True
+
+        if scheme != "https":
+            return False
+
+        if allow_redirect_https:
+            # GitHub asset redirects may target signed S3/CDN HTTPS origins without Authorization header
+            return True
+
+        if host in self._trusted_hosts():
+            return True
+        return any(host.endswith(suffix) for suffix in TRUSTED_GITHUB_HOST_SUFFIXES)
 
     def _generate_app_jwt(self) -> str:
         import jwt  # PyJWT[crypto]
@@ -149,28 +211,84 @@ class GitHubAppClient:
         )
 
     def download_private_asset(self, url: str) -> DownloadedAsset | None:
-        """Download an image/attachment pasted in a GHEC issue comment using the App token."""
+        """Download a private GHEC image with host allowlisting, redirect checks, and byte cap."""
+        if not self.is_trusted_asset_url(url):
+            return None
+
         import httpx
 
+        current_url = url
+        send_auth = True
+        origin_host = (urlparse(url).hostname or "").lower()
+
         try:
-            resp = httpx.get(
-                url,
-                headers={"Authorization": f"Bearer {self._get_installation_token()}"},
-                follow_redirects=True,
-                timeout=20.0,
-            )
-            if resp.status_code != 200:
-                return None
-            content_type = resp.headers.get("content-type", "image/png").split(";")[0].strip()
-            filename = url.rstrip("/").split("/")[-1].split("?")[0] or "image.png"
-            if "." not in filename:
-                ext = content_type.split("/")[-1] if "/" in content_type else "png"
-                filename = f"{filename}.{ext}"
-            return DownloadedAsset(
-                data=resp.content, content_type=content_type, filename=filename
-            )
+            with httpx.Client(follow_redirects=False, timeout=20.0) as client:
+                for _ in range(4):
+                    headers = (
+                        {"Authorization": f"Bearer {self._get_installation_token()}"}
+                        if send_auth
+                        else {}
+                    )
+                    with client.stream("GET", current_url, headers=headers) as resp:
+                        if resp.status_code in (301, 302, 303, 307, 308):
+                            location = resp.headers.get("location")
+                            if not location:
+                                return None
+                            next_url = urljoin(current_url, location)
+                            next_host = (urlparse(next_url).hostname or "").lower()
+                            if not self.is_trusted_asset_url(
+                                next_url, allow_redirect_https=True
+                            ):
+                                return None
+                            # Never forward GitHub App token across hosts on redirect
+                            if next_host != origin_host:
+                                send_auth = False
+                            current_url = next_url
+                            continue
+
+                        if resp.status_code != 200:
+                            return None
+
+                        content_type = (
+                            resp.headers.get("content-type", "")
+                            .split(";")[0]
+                            .strip()
+                            .lower()
+                        )
+                        if content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+                            return None
+
+                        content_length = resp.headers.get("content-length")
+                        if content_length and content_length.isdigit():
+                            if int(content_length) > self.max_attachment_bytes:
+                                return None
+
+                        chunks: list[bytes] = []
+                        total = 0
+                        for chunk in resp.iter_bytes():
+                            total += len(chunk)
+                            if total > self.max_attachment_bytes:
+                                return None
+                            chunks.append(chunk)
+
+                        if total == 0:
+                            return None
+
+                        filename = (
+                            urlparse(current_url).path.rstrip("/").split("/")[-1]
+                            or "image.png"
+                        )
+                        if "." not in filename:
+                            ext = content_type.split("/")[-1]
+                            filename = f"{filename}.{ext}"
+                        return DownloadedAsset(
+                            data=b"".join(chunks),
+                            content_type=content_type,
+                            filename=filename,
+                        )
         except Exception:
             return None
+        return None
 
 
 class FakeGitHubClient:

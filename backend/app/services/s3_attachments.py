@@ -128,6 +128,7 @@ class S3AttachmentService:
                 "Bucket": self.bucket,
                 "Key": s3_key,
                 "ContentType": content_type,
+                "ContentLength": size_bytes,
             },
             ExpiresIn=self.ttl_seconds,
         )
@@ -156,6 +157,11 @@ class S3AttachmentService:
     def store_bytes(
         self, *, filename: str, content_type: str, data: bytes, prefix: str = "github-mirror"
     ) -> AttachmentMeta:
+        if content_type not in ALLOWED_CONTENT_TYPES:
+            raise ValidationError(f"許可されていないファイル形式です: {content_type}")
+        if len(data) <= 0 or len(data) > self.max_bytes:
+            max_mb = self.max_bytes // (1024 * 1024)
+            raise ValidationError(f"ファイルサイズは 1 バイト以上 {max_mb}MB 以下にしてください。")
         safe_name = sanitize_filename(filename)
         att_id = uuid.uuid4().hex
         s3_key = f"{prefix}/{att_id}/{safe_name}"
@@ -216,6 +222,10 @@ class InMemoryAttachmentService:
     def store_bytes(
         self, *, filename: str, content_type: str, data: bytes, prefix: str = "github-mirror"
     ) -> AttachmentMeta:
+        if content_type not in ALLOWED_CONTENT_TYPES:
+            raise ValidationError(f"許可されていないファイル形式です: {content_type}")
+        if len(data) <= 0 or len(data) > self.max_bytes:
+            raise ValidationError("ファイルサイズが許容範囲外です。")
         safe_name = sanitize_filename(filename)
         att_id = uuid.uuid4().hex
         s3_key = f"{prefix}/{att_id}/{safe_name}"

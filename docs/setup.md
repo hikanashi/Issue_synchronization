@@ -88,7 +88,7 @@ export NEXT_PUBLIC_API_BASE_URL="$(terraform -chdir=../infrastructure output -ra
 export NEXT_PUBLIC_COGNITO_DOMAIN="$(terraform -chdir=../infrastructure output -raw cognito_hosted_ui_domain)"
 export NEXT_PUBLIC_COGNITO_CLIENT_ID="$(terraform -chdir=../infrastructure output -raw cognito_client_id)"
 
-npm ci
+npm install
 npm run build
 
 aws s3 sync out/ "s3://$(terraform -chdir=../infrastructure output -raw frontend_s3_bucket)/" --delete

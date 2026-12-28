@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-import uuid
 from typing import Any
 
 from app.config import PortalConfig
@@ -15,6 +14,7 @@ from app.domain import (
     CustomerRequestRecord,
     MilestoneRecord,
     SignatureVerificationError,
+    ValidationError,
     utc_now_iso,
 )
 from app.repositories.store import PortalRepository
@@ -22,6 +22,7 @@ from app.services.github_client import GitHubClient
 from app.services.markdown_converter import (
     extract_portal_request_id,
     is_portal_echo_comment,
+    is_portal_origin_issue,
 )
 from app.services.s3_attachments import AttachmentStorage
 
@@ -87,17 +88,23 @@ class WebhookSyncService:
         self.expected_repo_full_name = expected_repo_full_name.strip().lower()
 
     def handle_event(self, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
-        if self.expected_repo_full_name:
-            repo_obj = payload.get("repository")
-            if isinstance(repo_obj, dict) and repo_obj.get("full_name"):
-                actual_repo = str(repo_obj["full_name"]).strip().lower()
-                if actual_repo != self.expected_repo_full_name:
-                    return {
-                        "status": "ignored",
-                        "action": "ignored_mismatched_repository",
-                    }
         if event_type == "ping":
             return {"status": "ok", "action": "pong"}
+
+        # Fail-closed repository verification when expected_repo_full_name is configured
+        if self.expected_repo_full_name:
+            repo_obj = payload.get("repository")
+            actual_repo = (
+                str(repo_obj.get("full_name", "")).strip().lower()
+                if isinstance(repo_obj, dict)
+                else ""
+            )
+            if not actual_repo or actual_repo != self.expected_repo_full_name:
+                return {
+                    "status": "ignored",
+                    "action": "ignored_mismatched_repository",
+                }
+
         if event_type == "issues":
             return self._handle_issues_event(payload)
         if event_type == "issue_comment":
@@ -105,6 +112,24 @@ class WebhookSyncService:
         if event_type == "milestone":
             return self._handle_milestone_event(payload)
         return {"status": "ignored", "action": f"unsupported_event:{event_type}"}
+
+    def _find_tracked_request(
+        self, issue_number: int, issue_body: str | None = None
+    ) -> CustomerRequestRecord | None:
+        # 1. Deterministic primary key (ConsistentRead in DynamoDB)
+        rec = self.repo.get_request(f"req_{issue_number}")
+        if rec is not None and rec.github_issue_number == issue_number:
+            return rec
+
+        # 2. Legacy portal marker lookup ONLY if github_issue_number matches
+        portal_req_id = extract_portal_request_id(issue_body)
+        if portal_req_id:
+            candidate = self.repo.get_request(portal_req_id)
+            if candidate is not None and candidate.github_issue_number == issue_number:
+                return candidate
+
+        # 3. Secondary index fallback
+        return self.repo.get_request_by_issue_number(issue_number)
 
     def _mirror_images_to_s3(
         self, markdown_text: str
@@ -119,12 +144,15 @@ class WebhookSyncService:
             asset = self.github.download_private_asset(url)
             if asset is None:
                 return url
-            meta = self.attachments.store_bytes(
-                filename=asset.filename,
-                content_type=asset.content_type,
-                data=asset.data,
-                prefix="github-mirror",
-            )
+            try:
+                meta = self.attachments.store_bytes(
+                    filename=asset.filename,
+                    content_type=asset.content_type,
+                    data=asset.data,
+                    prefix="github-mirror",
+                )
+            except ValidationError:
+                return url
             mirrored.append(meta)
             placeholder = f"attachment://{meta.attachment_id}"
             url_to_placeholder[url] = placeholder
@@ -184,40 +212,37 @@ class WebhookSyncService:
         ]
         has_portal_label = self.config.portal_label in labels
         category = self.config.get_category_by_label(labels)
+        is_eligible = has_portal_label and category is not None
 
-        # Try locating existing tracked request
-        portal_req_id = extract_portal_request_id(issue.get("body"))
-        existing = (
-            self.repo.get_request(portal_req_id)
-            if portal_req_id
-            else None
-        ) or self.repo.get_request_by_issue_number(issue_number)
+        existing = self._find_tracked_request(issue_number, issue.get("body"))
+
+        # Untracked deleted event must never create a new visible record
+        if existing is None and action == "deleted":
+            return {"status": "ignored", "action": "ignored_deleted_untracked_issue"}
 
         # Security boundary: Non-portal issues without existing tracking are strictly discarded
-        if existing is None and not (has_portal_label and category is not None):
+        if existing is None and not is_eligible:
             return {"status": "ignored", "action": "ignored_non_portal_issue"}
 
         now = utc_now_iso()
 
-        # If customer-portal label was removed (or issue deleted), hide immediately
-        if existing is not None and (not has_portal_label or action == "deleted"):
-            existing.is_visible = False
-            existing.updated_at = now
-            self.repo.save_request(existing)
+        # Hide tracked request whenever either whitelist label is missing or issue is deleted
+        if existing is not None and (not is_eligible or action == "deleted"):
+            self.repo.set_request_visibility(existing.request_id, False, now)
             return {
                 "status": "ok",
                 "action": "hidden_request",
                 "request_id": existing.request_id,
             }
 
+        assert category is not None
         gh_state = str(issue.get("state", "open"))
         resolved_status = self.config.resolve_status_from_labels(labels, gh_state)
         ms_id, ms_title, ms_due = self._upsert_milestone_from_payload(issue.get("milestone"))
 
         if existing is not None:
             existing.title = str(issue.get("title", existing.title))
-            if category is not None:
-                existing.category_id = category.id
+            existing.category_id = category.id
             existing.github_state = gh_state
             existing.status = resolved_status
             existing.milestone_id = ms_id
@@ -225,6 +250,17 @@ class WebhookSyncService:
             existing.milestone_due_on = ms_due
             existing.is_visible = True
             existing.updated_at = now
+            # Sync edited body & attachments for agency-created (GitHub-origin) requests
+            if existing.source == "github" and action in (
+                "edited",
+                "opened",
+                "labeled",
+                "reopened",
+            ):
+                raw_body = sanitize_agency_issue_body(issue.get("body"))
+                rewritten_body, mirrored_atts = self._mirror_images_to_s3(raw_body)
+                existing.customer_markdown = rewritten_body
+                existing.attachments = mirrored_atts
             self.repo.save_request(existing)
             return {
                 "status": "ok",
@@ -232,11 +268,14 @@ class WebhookSyncService:
                 "request_id": existing.request_id,
             }
 
+        # Avoid racing portal create_request() by skipping brand-new portal-origin opened events
+        if action == "opened" and is_portal_origin_issue(issue.get("body")):
+            return {"status": "ignored", "action": "ignored_portal_opened_pending"}
+
         # Agency-created issue on GHEC explicitly tagged with customer-portal + category:*
-        assert category is not None
         raw_body = sanitize_agency_issue_body(issue.get("body"))
         rewritten_body, mirrored_atts = self._mirror_images_to_s3(raw_body)
-        new_req_id = f"req_{uuid.uuid4().hex[:12]}"
+        new_req_id = f"req_{issue_number}"
         created_at = str(issue.get("created_at") or now)
         new_record = CustomerRequestRecord(
             request_id=new_req_id,
@@ -259,10 +298,10 @@ class WebhookSyncService:
             created_at=created_at,
             updated_at=now,
         )
-        self.repo.save_request(new_record)
+        created = self.repo.create_request_if_absent(new_record)
         return {
             "status": "ok",
-            "action": "imported_agency_issue",
+            "action": "imported_agency_issue" if created else "duplicate_agency_issue_ignored",
             "request_id": new_req_id,
         }
 
@@ -274,52 +313,57 @@ class WebhookSyncService:
             return {"status": "ignored", "action": "missing_comment_or_issue"}
 
         issue_number = int(issue["number"])
-        tracked_req = self.repo.get_request_by_issue_number(issue_number)
-        if tracked_req is None or not tracked_req.is_visible:
+        tracked_req = self._find_tracked_request(issue_number, issue.get("body"))
+        if tracked_req is None:
             return {"status": "ignored", "action": "ignored_untracked_issue_comment"}
-
-        raw_body = str(comment.get("body") or "")
-        # Loop prevention: ignore comments posted by the portal itself
-        if is_portal_echo_comment(raw_body):
-            return {"status": "ignored", "action": "ignored_portal_echo_comment"}
 
         gh_comment_id = int(comment["id"])
         existing_comment = self.repo.get_comment_by_github_id(gh_comment_id)
         now = utc_now_iso()
 
+        # Process deletions BEFORE echo filtering and visibility checks so deleted customer
+        # comments or comments deleted while a request is hidden are always purged.
         if action == "deleted":
             if existing_comment is not None:
                 self.repo.delete_comment(tracked_req.request_id, existing_comment.sort_key)
-                self._refresh_comment_count(tracked_req, now)
+                self._refresh_comment_count(tracked_req.request_id, now)
                 return {"status": "ok", "action": "deleted_public_comment"}
             return {"status": "ignored", "action": "deleted_untracked_comment"}
 
         if action not in ("created", "edited"):
             return {"status": "ignored", "action": f"ignored_comment_action:{action}"}
 
+        raw_body = str(comment.get("body") or "")
+        # Loop prevention: ignore created/edited echoes of comments posted by the portal itself
+        if is_portal_echo_comment(raw_body):
+            return {"status": "ignored", "action": "ignored_portal_echo_comment"}
+
         # Opt-in visibility check: must start with /public or [顧客共有]
         public_body = extract_public_comment_body(raw_body, self.config.public_comment_prefixes)
         if public_body is None:
             if existing_comment is not None:
-                # Developer removed /public prefix on edit -> retract immediately!
+                # Developer removed /public prefix on edit -> retract even while request is hidden!
                 self.repo.delete_comment(tracked_req.request_id, existing_comment.sort_key)
-                self._refresh_comment_count(tracked_req, now)
+                self._refresh_comment_count(tracked_req.request_id, now)
                 return {"status": "ok", "action": "retracted_public_comment"}
             return {"status": "ignored", "action": "ignored_internal_comment"}
+
+        # Block new public comment creation/edits on currently hidden requests
+        if not tracked_req.is_visible:
+            return {"status": "ignored", "action": "ignored_hidden_request_comment"}
 
         rewritten_body, mirrored_atts = self._mirror_images_to_s3(public_body)
         if existing_comment is not None:
             existing_comment.body = rewritten_body
-            if mirrored_atts:
-                existing_comment.attachments.extend(mirrored_atts)
+            # Replace attachment list so removed images are no longer exposed
+            existing_comment.attachments = mirrored_atts
             existing_comment.updated_at = now
             self.repo.save_comment(existing_comment)
-            tracked_req.updated_at = now
-            self.repo.save_request(tracked_req)
+            self._refresh_comment_count(tracked_req.request_id, now)
             return {"status": "ok", "action": "updated_public_comment"}
 
         new_comment = CommentRecord(
-            comment_id=f"cmt_{uuid.uuid4().hex[:12]}",
+            comment_id=f"gh_{gh_comment_id}",
             request_id=tracked_req.request_id,
             author_type="developer",
             author_name=self.developer_display_name,
@@ -330,18 +374,16 @@ class WebhookSyncService:
             updated_at=now,
         )
         self.repo.save_comment(new_comment)
-        self._refresh_comment_count(tracked_req, now)
+        self._refresh_comment_count(tracked_req.request_id, now)
         return {
             "status": "ok",
             "action": "synced_public_comment",
             "comment_id": new_comment.comment_id,
         }
 
-    def _refresh_comment_count(self, req: CustomerRequestRecord, now: str) -> None:
-        comments = self.repo.list_comments(req.request_id)
-        req.comment_count = len(comments)
-        req.updated_at = now
-        self.repo.save_request(req)
+    def _refresh_comment_count(self, request_id: str, now: str) -> None:
+        count = len(self.repo.list_comments(request_id))
+        self.repo.update_request_comment_count(request_id, count, now)
 
     def _handle_milestone_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action", ""))
@@ -350,21 +392,18 @@ class WebhookSyncService:
             return {"status": "ignored", "action": "missing_milestone"}
 
         ms_id = int(ms["number"])
+        now = utc_now_iso()
         if action == "deleted":
             self.repo.delete_milestone(ms_id)
             for req in self.repo.list_visible_requests(milestone_id=ms_id):
-                req.milestone_id = None
-                req.milestone_title = None
-                req.milestone_due_on = None
-                req.updated_at = utc_now_iso()
-                self.repo.save_request(req)
+                self.repo.update_request_milestone(
+                    req.request_id, None, None, None, now
+                )
             return {"status": "ok", "action": "deleted_milestone"}
 
         _, title, due_date = self._upsert_milestone_from_payload(ms)
-        # Propagate renamed milestone title / due_on to linked requests
         for req in self.repo.list_visible_requests(milestone_id=ms_id):
-            req.milestone_title = title
-            req.milestone_due_on = due_date
-            req.updated_at = utc_now_iso()
-            self.repo.save_request(req)
+            self.repo.update_request_milestone(
+                req.request_id, ms_id, title, due_date, now
+            )
         return {"status": "ok", "action": f"synced_milestone:{action}"}
