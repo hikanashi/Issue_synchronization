@@ -171,24 +171,25 @@ sequenceDiagram
 3. **`<prefix>-milestones` テーブル**（GHECマイルストーンキャッシュ）
    - **PK**: `milestone_id` (`N` — GitHub Milestone Number)
    - **主な属性**: `title`, `description`, `state` (`open` | `closed`), `due_on`, `updated_at`
+   - 公開中の顧客要望（`is_visible=True`）に1件以上紐づくマイルストーンのみキャッシュする。
 
 ### 4.3 GHEC Webhook 同期ルール詳細
 
 | GitHub イベント | アクション | 同期処理内容 |
 | :--- | :--- | :--- |
 | **`issues`** | `opened`, `labeled` | `customer-portal` と有効な `category:*` ラベルの両方が付いている場合のみ、新規登録または `is_visible=true` で公開（代理起票対応）。PRは除外。 |
-| **`issues`** | `unlabeled`, `deleted` | `customer-portal` ラベルが外された場合または削除された場合、`is_visible=false` に更新し顧客画面から即座に非表示化。 |
-| **`issues`** | `edited`, `closed`, `reopened`, `milestoned`, `demilestoned` | 登録済みIssueのみ、タイトル・状態・進行ラベル（`status:*`）・マイルストーン情報を更新。 |
+| **`issues`** | `unlabeled`, `deleted` | `customer-portal` ラベルが外された場合または削除された場合、`is_visible=false` に更新し顧客画面から即座に非表示化。紐づいていたマイルストーンの公開要望が0件になった場合は `milestones` キャッシュからも削除。 |
+| **`issues`** | `edited`, `closed`, `reopened`, `milestoned`, `demilestoned` | 登録済みIssueのみ、タイトル・状態・進行ラベル（`status:*`）・マイルストーン情報を更新。マイルストーン解除・付け替えにより旧マイルストーンの公開要望が0件になった場合は `milestones` キャッシュからも削除。 |
 | **`issue_comment`** | `created` | ① ポータル自身が投稿したコメント（HTMLコメントマーカー `<!-- portal-comment-id: ... -->` 付き）は二重登録防止のため無視。<br/>② 先頭が `/public` または `[顧客共有]` の場合のみプレフィックスを除去し、GHEC内画像があればS3へ複製して `comments` へ保存。 |
 | **`issue_comment`** | `edited` | 公開済みコメントなら本文更新。編集で `/public` が外された場合は `comments` から削除（即時非公開化）。逆に後から `/public` が追記された場合は新規公開。 |
 | **`issue_comment`** | `deleted` | `github_comment_id` が一致するレコードを `comments` から削除。 |
-| **`milestone`** | `created`, `edited`, `closed`, `deleted` | `milestones` テーブルおよび紐づく `requests` のマイルストーン情報（タイトル・予定日）を同期。 |
+| **`milestone`** | `created`, `edited`, `closed`, `deleted` | 公開中の顧客要望（`is_visible=True`）に紐づくマイルストーンのみ `milestones` テーブルおよび該当 `requests` の情報（タイトル・予定日）を同期。未紐づけのマイルストーンは保存せず無視（残存キャッシュがあれば削除）。 |
 
 ### 4.4 API エンドポイント設計（FastAPI）
 
 - **顧客向けAPI（すべて API Gateway の Cognito JWT Authorizer で保護）**
   - `GET /api/categories`: カテゴリ一覧と動的フォーム定義の取得
-  - `GET /api/milestones`: マイルストーン一覧の取得
+  - `GET /api/milestones`: 公開中の顧客要望に紐づくマイルストーン一覧の取得
   - `GET /api/requests`: 要望一覧取得（`category_id`, `milestone` (`<id>` | `unassigned`), `status`, `q` フィルタ対応）
   - `POST /api/requests`: 新規要望の登録（バリデーション → Markdown変換 → GHEC Issue作成 → DynamoDB保存）
   - `GET /api/requests/{request_id}`: 要望詳細＋公開コメント一覧＋添付署名付きGET URL取得
@@ -213,7 +214,7 @@ sequenceDiagram
 | 防御層 | 仕組み | 効果 |
 | :--- | :--- | :--- |
 | **① データストア分離** | 顧客APIはDynamoDBのみを参照し、顧客リクエスト時にGHECの検索/一覧APIを呼び出さない | GHEC上の他Issueが誤って検索ヒットする可能性が構造的にゼロ |
-| **② ホワイトリスト同期** | `customer-portal` + 有効な `category:*` ラベルを持つIssue（または追跡済みID）以外のWebhookは即時破棄 | 開発タスク・障害チケット・セキュリティIssueはDynamoDBへ一切入らない |
+| **② ホワイトリスト同期** | `customer-portal` + 有効な `category:*` ラベルを持つIssue（または追跡済みID）以外のWebhookは即時破棄。マイルストーンも公開中の顧客要望に紐づくもののみ同期・表示 | 開発タスク・障害チケット・セキュリティIssue・社内専用マイルストーンはDynamoDBへ一切入らず、顧客画面にも露出しない |
 | **③ メタデータ最小化** | 担当者（Assignee）、内部ラベル、Project内部フィールド、PRリンク・コミット参照を同期対象から除外。開発者コメント表示名も「開発チーム」に統一 | 社内体制・個人アカウント・コード情報の漏洩を防止 |
 | **④ Opt-in コメント公開** | 開発者コメントは `/public` または `[顧客共有]` プレフィックス付きのみ同期し、削除・編集による取り消しにも対応 | 社内議論の誤公開事故を構造的に防止 |
 | **⑤ 通信・認証・IP制限保護** | CloudFront Functions による `/*`・`/api/*` の顧客 IP CIDR 制限、`X-Origin-Verify` による API Gateway 直叩き遮断、既存Cognito Hosted UI（OAuth2 PKCE `S256` + `state` 検証）、JWT Authorizer、Webhook HMAC-SHA256＋リポジトリ名検証、S3パブリックアクセス完全ブロック | 許可外 IP からのアクセス・API 直叩き・なりすましリクエスト・トークン奪取を防止 |
