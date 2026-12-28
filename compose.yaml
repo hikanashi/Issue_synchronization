@@ -1,0 +1,21 @@
+# ルート Compose ファイル
+# 各サービスの定義は compose/ 配下にサービス単位で分割管理しています。
+# 通常通り `docker compose up --build` で全サービスが起動します。
+
+include:
+  - compose/dynamodb-local.yaml
+  - compose/rustfs.yaml
+  - compose/mock-ghe.yaml
+  - compose/backend.yaml
+  - compose/frontend.yaml
+
+services:
+  backend:
+    depends_on:
+      - dynamodb-local
+      - rustfs
+      - mock-ghe
+
+  frontend:
+    depends_on:
+      - backend

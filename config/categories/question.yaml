@@ -1,0 +1,26 @@
+# カテゴリ定義: 質問・運用相談
+# config/categories/ に *.yaml ファイルを追加すると、コード変更なしで新しいカテゴリを追加できます。
+#
+# 対応フィールド type:
+#   - text       : 単一行テキスト
+#   - textarea   : 複数行テキスト
+#   - select     : ドロップダウン単一選択 (options 必須)
+#   - checkboxes : 複数選択チェックボックス (options 必須)
+#   - date       : 日付選択 (YYYY-MM-DD)
+
+id: "question"
+order: 3
+name: "質問・運用相談"
+description: "システム仕様の確認や日々の運用方法に関するご質問・ご相談"
+github_label: "category:question"
+fields:
+  - id: "target_feature"
+    label: "対象機能・画面"
+    type: "text"
+    required: true
+    placeholder: "例：権限設定、月次レポート集計"
+  - id: "question_detail"
+    label: "質問・相談内容"
+    type: "textarea"
+    required: true
+    placeholder: "確認したい仕様やご相談内容をご記入ください"

@@ -1,0 +1,28 @@
+services:
+  backend:
+    build:
+      context: ../backend
+    environment:
+      ENV: docker
+      ALLOW_DEV_AUTH: "true"
+      AUTO_BOOTSTRAP_STORAGE: "true"
+      AWS_REGION: ap-northeast-1
+      AWS_ACCESS_KEY_ID: rustfsadmin
+      AWS_SECRET_ACCESS_KEY: rustfsadminpassword
+      DDB_ENDPOINT_URL: http://dynamodb-local:8000
+      S3_ENDPOINT_URL: http://rustfs:9000
+      S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
+      S3_ATTACHMENTS_BUCKET: issue-sync-attachments
+      CATEGORIES_CONFIG_PATH: /config
+      GITHUB_API_BASE_URL: http://mock-ghe:8002
+      GITHUB_REPO_OWNER: local-enterprise-org
+      GITHUB_REPO_NAME: core-system-repo
+      GITHUB_STATIC_TOKEN: local-mock-github-app-token
+      WEBHOOK_SECRET_OVERRIDE: docker-local-webhook-secret
+      PORTAL_BASE_URL: http://localhost:3000
+      CORS_ALLOW_ORIGINS: http://localhost:3000
+    volumes:
+      - ../backend/app:/app/app
+      - ../config:/config:ro
+    ports:
+      - "8000:8000"

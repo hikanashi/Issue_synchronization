@@ -1,0 +1,18 @@
+project_name                  = "issue-sync-portal"
+environment                   = "prod"
+aws_region                    = "ap-northeast-1"
+existing_cognito_user_pool_id = "ap-northeast-1_XXXXXXXXX"
+
+# 既存のCognito App Clientをそのまま使う場合は指定（空文字なら専用SPA Clientを1つ作成）
+existing_cognito_client_id    = ""
+
+# 既存のCognito Hosted UIドメインURL
+existing_cognito_domain       = "https://your-domain.auth.ap-northeast-1.amazoncognito.com"
+
+# CloudFront Functions で許可する顧客送信元 IP / CIDR リスト（空配列 [] で一時的に制限解除）
+allowed_cidrs                 = ["203.0.113.10/32"]
+
+# GitHub Enterprise Cloud リポジトリ設定
+github_api_base_url           = "https://api.github.com"
+github_repo_owner             = "your-enterprise-org"
+github_repo_name              = "your-system-repository"

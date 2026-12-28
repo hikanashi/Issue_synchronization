@@ -1,0 +1,46 @@
+# カテゴリ定義: 機能追加・改善要望
+# config/categories/ に *.yaml ファイルを追加すると、コード変更なしで新しいカテゴリを追加できます。
+#
+# 対応フィールド type:
+#   - text       : 単一行テキスト
+#   - textarea   : 複数行テキスト
+#   - select     : ドロップダウン単一選択 (options 必須)
+#   - checkboxes : 複数選択チェックボックス (options 必須)
+#   - date       : 日付選択 (YYYY-MM-DD)
+
+id: "feature"
+order: 1
+name: "機能追加・改善要望"
+description: "新機能のご提案や、既存機能の使い勝手・業務効率改善に関するご要望"
+github_label: "category:feature"
+fields:
+  - id: "background"
+    label: "背景・現状の課題"
+    type: "textarea"
+    required: true
+    placeholder: "どのような業務シーンで不便を感じているかご記入ください"
+  - id: "proposal"
+    label: "実現したいこと・期待する動作"
+    type: "textarea"
+    required: true
+    placeholder: "どのような機能や画面動作になるとよいかご記入ください"
+  - id: "priority"
+    label: "業務上の優先度"
+    type: "select"
+    required: true
+    options:
+      - "高（業務遂行に大きな支障あり）"
+      - "中（業務効率化のため改善したい）"
+      - "低（将来的に検討してほしい）"
+  - id: "target_users"
+    label: "主な利用対象者"
+    type: "checkboxes"
+    required: false
+    options:
+      - "一般利用者"
+      - "管理者・承認者"
+      - "運用担当者"
+  - id: "desired_date"
+    label: "希望リリース時期"
+    type: "date"
+    required: false
