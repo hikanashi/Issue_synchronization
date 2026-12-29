@@ -1404,6 +1404,38 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         )
         self.assertEqual(self.portal.get_request_detail(r["request_id"])["status"], "released")
 
+        # ラベルのみ released（オープン中）は「クローズ済み」と表示しない
+        r2 = self.portal.create_request(
+            title="ラベルのみリリース済",
+            category_id="feature",
+            answers={
+                "background": "背景",
+                "proposal": "提案",
+                "priority": "中（業務効率化のため改善したい）",
+            },
+            attachment_ids=[],
+            user_email="a@customer.co.jp",
+            user_name="A",
+            user_sub="sub-a",
+        )
+        n2 = self.portal.repo.get_request(r2["request_id"]).github_issue_number
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "labeled",
+                "issue": {
+                    "number": n2,
+                    "title": r2["title"],
+                    "state": "open",
+                    "labels": [{"name": n} for n in base + ["status:released"]],
+                },
+            },
+        )
+        d2 = self.portal.get_request_detail(r2["request_id"])
+        self.assertEqual(d2["status"], "released")
+        self.assertFalse(d2["is_closed"])
+        self.assertIsNone(d2["close_reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

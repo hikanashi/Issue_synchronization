@@ -349,10 +349,8 @@ class PortalService:
             effective_status = (
                 "not_planned" if reason in ("not_planned", "duplicate") else "released"
             )
-        is_closed = rec.github_state == "closed" or effective_status in (
-            "released",
-            "not_planned",
-        )
+        # 「クローズ済み」は GitHub 上の state のみで判定（ラベルだけの released は未クローズ）
+        is_closed = rec.github_state == "closed" or rec.status == "closed"
         close_reason: str | None = None
         if is_closed:
             close_reason = (
