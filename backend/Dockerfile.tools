@@ -32,6 +32,7 @@ COPY --from=mock_ghe requirements.txt /tmp/mock-ghe-requirements.txt
 RUN pip install --no-cache-dir -r /tmp/backend-requirements.txt -r /tmp/mock-ghe-requirements.txt
 
 ENV ISSUE_SYNC_TOOLING=1 \
+    AWS_PAGER="" \
     NEXT_TELEMETRY_DISABLED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

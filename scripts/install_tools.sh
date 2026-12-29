@@ -42,8 +42,8 @@ if [[ "$CHECK_ONLY" == "true" ]]; then
   exit 0
 fi
 
-build_args=()
+build_args=(build)
 if [[ "$FORCE" == "true" ]]; then
   build_args+=(--no-cache)
 fi
-docker compose -f "${ROOT_DIR}/compose/tools.yaml" build "${build_args[@]}" tools
+docker compose -f "${ROOT_DIR}/compose/tools.yaml" "${build_args[@]}" tools

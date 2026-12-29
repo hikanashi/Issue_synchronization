@@ -132,11 +132,76 @@ class SetupScriptsTestCase(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(log.exists())
             result = subprocess.run(
+                ["/bin/bash", str(ROOT / "scripts/install_tools.sh")],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(log.read_text(encoding="utf-8").endswith(" build tools\n"))
+            result = subprocess.run(
                 ["/bin/bash", str(ROOT / "scripts/install_tools.sh"), "--force", "--without-gh"],
                 env=env, capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("build --no-cache tools", log.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.environ.get("ISSUE_SYNC_TOOLING") == "1", "requires the tools image")
+    def test_aws_cli_interactive_output_does_not_require_a_pager(self) -> None:
+        import errno
+        import pty
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = b'{"TableNames":["test-table"]}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-amz-json-1.0")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as temp_dir, HTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            master, slave = pty.openpty()
+            try:
+                env = {
+                    **os.environ,
+                    "HOME": temp_dir,
+                    "PAGER": "/nonexistent-pager",
+                    "AWS_EC2_METADATA_DISABLED": "true",
+                    "NO_PROXY": "127.0.0.1,localhost",
+                }
+                for key in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE",
+                            "AWS_SHARED_CREDENTIALS_FILE", "AWS_ENDPOINT_URL"):
+                    env.pop(key, None)
+                result = subprocess.run(
+                    [
+                        "aws", "dynamodb", "list-tables", "--no-sign-request",
+                        "--region", "us-east-1", "--endpoint-url",
+                        f"http://127.0.0.1:{server.server_port}",
+                    ],
+                    env=env, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave, timeout=20,
+                )
+                os.close(slave)
+                slave = -1
+                try:
+                    output = os.read(master, 65536).decode(errors="replace")
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    output = ""
+                self.assertEqual(result.returncode, 0, output)
+                self.assertIn("test-table", output)
+            finally:
+                os.close(master)
+                if slave != -1:
+                    os.close(slave)
+                server.shutdown()
+                thread.join()
 
     def test_frontend_deploy_checks_inputs_before_running_commands(self) -> None:
         result = subprocess.run(

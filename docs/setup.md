@@ -49,6 +49,8 @@ docker compose -f compose/tools.yaml -f compose/tools-deploy.yaml run --rm \
 
 以降のコマンドは、特に断りがなければこのコンテナ内で実行します。`exit` で終了します。ポート指定は 1.2 の GitHub App 作成に必要です。作成しない場合は `-p 127.0.0.1:8787:8787` を省略できます。
 
+AWS CLI のページャーは既定で無効です。使用する場合は、コンテナ内で利用できるコマンドを `AWS_PAGER` に指定してください。
+
 ホストの `~/.aws` はコンテナ内の `/home/issue-sync/.aws` にマウントされます。SSO キャッシュはコンテナ終了後も保持されます。`~/.issue-sync-tools` は `gh` の設定などに使います。いずれにも認証情報が含まれるため、アクセス権を制限してください。
 
 リポジトリは `/workspace` にマウントされます。Terraform state とビルド成果物はホストのリポジトリに残ります。既存の `github_private_key_path` がホストのリポジトリ外を指す場合は、そのファイルを `docker compose run --volume` で読み取り専用マウントし、コンテナ内のパスを指定してください。ホストの絶対パスはコンテナ内ではそのまま使えません。
