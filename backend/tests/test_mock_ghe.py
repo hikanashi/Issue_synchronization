@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -308,6 +309,46 @@ class MockGheTestCase(unittest.TestCase):
         self.assertEqual(updated["body"], "updated body")
         with self.assertRaises(KeyError):
             store.api_update_issue(99999, body="missing")
+
+    def test_store_state_file_persists_across_restarts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_path = Path(tmpdir) / "mock_ghe_state.json"
+            s1 = core.MockGheStore(state_file=state_path)
+            self.assertTrue(state_path.exists())
+
+            ms = s1.sim_create_milestone(
+                title="v2.1.0", due_on="2027-09-30", description="永続化テスト"
+            )
+            iss = s1.api_create_issue(
+                title="永続化Issue",
+                body="初期本文",
+                labels=["customer-portal", "category:feature"],
+            )
+            s1.api_update_issue(iss["number"], body="更新後本文")
+            cmt = s1.api_create_comment(iss["number"], "コメント本文")
+            s1.record_webhook_log(
+                event_type="issues",
+                action="opened",
+                status="200",
+                response='{"status":"ok"}',
+            )
+
+            # Re-instantiate against same JSON state file (simulates container restart)
+            s2 = core.MockGheStore(state_file=state_path)
+            self.assertIn(ms["number"], s2.milestones)
+            self.assertEqual(s2.milestones[ms["number"]]["title"], "v2.1.0")
+            self.assertIn(iss["number"], s2.issues)
+            self.assertEqual(s2.issues[iss["number"]]["body"], "更新後本文")
+            self.assertEqual(len(s2.issues[iss["number"]]["comments"]), 1)
+            self.assertEqual(s2.issues[iss["number"]]["comments"][0]["id"], cmt["id"])
+            self.assertEqual(len(s2.webhook_logs), 1)
+            self.assertEqual(s2.next_ids["issue"], iss["number"] + 1)
+            self.assertEqual(s2.next_ids["comment"], cmt["id"] + 1)
+            self.assertEqual(s2.next_ids["milestone"], ms["number"] + 1)
+
+            # Next created issue continues numbering without colliding
+            iss_next = s2.api_create_issue(title="次Issue", body="", labels=[])
+            self.assertEqual(iss_next["number"], iss["number"] + 1)
 
 
 class MockGheAsyncRouteTestCase(unittest.IsolatedAsyncioTestCase):

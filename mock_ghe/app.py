@@ -20,6 +20,7 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "docker-local-webhook-secret")
 SELF_BASE_URL = os.getenv("MOCK_GHE_INTERNAL_URL", "http://mock-ghe:8002")
 REPO_OWNER = os.getenv("GITHUB_REPO_OWNER", "local-enterprise-org")
 REPO_NAME = os.getenv("GITHUB_REPO_NAME", "core-system-repo")
+STATE_FILE = os.getenv("MOCK_GHE_STATE_FILE", "").strip()
 
 app = FastAPI(title="Mock GitHub Enterprise Cloud (Developer Side)")
 
@@ -59,6 +60,7 @@ STORE = core.MockGheStore(
     repo_owner=REPO_OWNER,
     repo_name=REPO_NAME,
     webhook_dispatcher=send_webhook,
+    state_file=STATE_FILE or None,
 )
 
 

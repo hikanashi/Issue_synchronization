@@ -34,4 +34,5 @@
 
 - カテゴリ追加は `config/categories/` への YAML 追加のみで完結し、コード変更・PR コンフリクトを最小化できる。
 - `docker compose up --build` で全 5 コンテナを一括起動でき、`docker compose -f compose/<service>.yaml up` による個別起動も容易になった。
+- DynamoDB Local（`dynamodb-data`）・RustFS（`rustfs-data`）・Mock GHEC（`mock-ghe-data`、JSON ファイル永続化）はいずれも Docker 名前付きボリュームで永続化されるため、`docker compose down` → `docker compose up` でもデータは保持される（完全初期化時は `docker compose down -v` を使用）。
 - RustFS は非 root ユーザー（UID/GID `10001`）で動作するため、ホストバインドマウントを使う場合は権限設定に注意が必要（現状は Docker 名前付きボリューム `rustfs-data` を採用して回避）。

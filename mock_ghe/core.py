@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
+import os
 import struct
 import zlib
 from collections.abc import Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 PORTAL_LABEL = "customer-portal"
@@ -183,10 +186,12 @@ class MockGheStore:
         repo_owner: str = "local-enterprise-org",
         repo_name: str = "core-system-repo",
         webhook_dispatcher: WebhookDispatcher | None = None,
+        state_file: str | Path | None = None,
     ) -> None:
         self.repo_owner = repo_owner
         self.repo_name = repo_name
         self.webhook_dispatcher = webhook_dispatcher
+        self.state_file: Path | None = Path(state_file) if state_file else None
 
         self.milestones: dict[int, dict[str, Any]] = {
             1: {
@@ -226,6 +231,71 @@ class MockGheStore:
         self.next_ids: dict[str, int] = {"issue": 2, "comment": 1001, "milestone": 3}
         self.webhook_logs: list[dict[str, Any]] = []
 
+        if self.state_file is not None:
+            if self.state_file.exists():
+                self._load_state()
+            else:
+                self._persist()
+
+    def _load_state(self) -> None:
+        assert self.state_file is not None
+        try:
+            raw = json.loads(self.state_file.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("Invalid state format")
+
+            loaded_ms = raw.get("milestones")
+            if isinstance(loaded_ms, dict):
+                self.milestones = {int(k): v for k, v in loaded_ms.items()}
+
+            loaded_issues = raw.get("issues")
+            if isinstance(loaded_issues, dict):
+                self.issues = {int(k): v for k, v in loaded_issues.items()}
+
+            loaded_logs = raw.get("webhook_logs")
+            if isinstance(loaded_logs, list):
+                self.webhook_logs = loaded_logs[:30]
+
+            loaded_next = raw.get("next_ids")
+            if isinstance(loaded_next, dict):
+                for key in ("issue", "comment", "milestone"):
+                    if key in loaded_next:
+                        self.next_ids[key] = int(loaded_next[key])
+
+            max_issue = max(self.issues.keys(), default=0)
+            max_ms = max(self.milestones.keys(), default=0)
+            max_cmt = max(
+                (
+                    int(c["id"])
+                    for iss in self.issues.values()
+                    for c in (iss.get("comments") or [])
+                    if "id" in c
+                ),
+                default=1000,
+            )
+            self.next_ids["issue"] = max(self.next_ids["issue"], max_issue + 1)
+            self.next_ids["milestone"] = max(self.next_ids["milestone"], max_ms + 1)
+            self.next_ids["comment"] = max(self.next_ids["comment"], max_cmt + 1)
+        except Exception:
+            # Corrupted state file: re-initialize cleanly on disk
+            self._persist()
+
+    def _persist(self) -> None:
+        if self.state_file is None:
+            return
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "milestones": {str(k): v for k, v in self.milestones.items()},
+            "issues": {str(k): v for k, v in self.issues.items()},
+            "next_ids": dict(self.next_ids),
+            "webhook_logs": self.webhook_logs[:30],
+        }
+        tmp_path = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
+        tmp_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp_path, self.state_file)
+
     def record_webhook_log(
         self,
         *,
@@ -247,6 +317,7 @@ class MockGheStore:
             },
         )
         del self.webhook_logs[30:]
+        self._persist()
 
     def _dispatch(self, event_type: str, payload: dict[str, Any]) -> None:
         if self.webhook_dispatcher is None:
@@ -288,6 +359,7 @@ class MockGheStore:
             "comments": [],
         }
         self.issues[num] = issue
+        self._persist()
         return issue
 
     def api_update_issue(
@@ -304,6 +376,7 @@ class MockGheStore:
             issue["title"] = title
         if body is not None:
             issue["body"] = body
+        self._persist()
         return issue
 
     def api_create_comment(self, issue_number: int, body: str) -> dict[str, Any]:
@@ -319,6 +392,7 @@ class MockGheStore:
             "created_at": now_iso(),
         }
         issue["comments"].append(cmt)
+        self._persist()
         return cmt
 
     @staticmethod
@@ -358,6 +432,7 @@ class MockGheStore:
             "comments": [],
         }
         self.issues[num] = issue
+        self._persist()
         self._dispatch(
             "issues", {"action": "opened", "issue": self.format_issue_payload(issue)}
         )
@@ -371,6 +446,7 @@ class MockGheStore:
         if clean_title:
             issue["title"] = clean_title
         issue["body"] = body
+        self._persist()
         self._dispatch(
             "issues", {"action": "edited", "issue": self.format_issue_payload(issue)}
         )
@@ -383,6 +459,7 @@ class MockGheStore:
         normalized = "closed" if state == "closed" else "open"
         issue["state"] = normalized
         action = "closed" if normalized == "closed" else "reopened"
+        self._persist()
         self._dispatch(
             "issues", {"action": action, "issue": self.format_issue_payload(issue)}
         )
@@ -392,6 +469,7 @@ class MockGheStore:
         issue = self.issues.pop(issue_number, None)
         if issue is None:
             raise KeyError(f"Issue #{issue_number} not found")
+        self._persist()
         self._dispatch(
             "issues", {"action": "deleted", "issue": self.format_issue_payload(issue)}
         )
@@ -438,6 +516,7 @@ class MockGheStore:
         else:
             action = "edited"
 
+        self._persist()
         self._dispatch(
             "issues", {"action": action, "issue": self.format_issue_payload(issue)}
         )
@@ -483,6 +562,7 @@ class MockGheStore:
         elif not was_portal and portal_visible:
             action = "labeled"
 
+        self._persist()
         self._dispatch(
             "issues", {"action": action, "issue": self.format_issue_payload(issue)}
         )
@@ -514,6 +594,7 @@ class MockGheStore:
             "created_at": now_iso(),
         }
         issue["comments"].append(cmt)
+        self._persist()
         self._dispatch(
             "issue_comment",
             {
@@ -539,6 +620,7 @@ class MockGheStore:
             raise KeyError(f"Comment #{comment_id} not found")
         target["body"] = body.strip()
         target["updated_at"] = now_iso()
+        self._persist()
         self._dispatch(
             "issue_comment",
             {
@@ -564,6 +646,7 @@ class MockGheStore:
         if target is None:
             return None
         issue["comments"] = [c for c in issue["comments"] if c["id"] != comment_id]
+        self._persist()
         self._dispatch(
             "issue_comment",
             {
@@ -587,6 +670,7 @@ class MockGheStore:
             "due_on": _normalize_due_on(due_on),
         }
         self.milestones[num] = ms
+        self._persist()
         self._dispatch("milestone", {"action": "created", "milestone": dict(ms)})
         return ms
 
@@ -612,6 +696,7 @@ class MockGheStore:
         ms["due_on"] = _normalize_due_on(due_on)
         ms["description"] = description.strip()
         self._sync_milestone_snapshot(ms)
+        self._persist()
         self._dispatch("milestone", {"action": "edited", "milestone": dict(ms)})
         return ms
 
@@ -623,6 +708,7 @@ class MockGheStore:
         ms["state"] = normalized
         action = "closed" if normalized == "closed" else "opened"
         self._sync_milestone_snapshot(ms)
+        self._persist()
         self._dispatch("milestone", {"action": action, "milestone": dict(ms)})
         return ms
 
@@ -633,6 +719,7 @@ class MockGheStore:
         for iss in self.issues.values():
             if iss["milestone"] and iss["milestone"]["number"] == milestone_num:
                 iss["milestone"] = None
+        self._persist()
         self._dispatch("milestone", {"action": "deleted", "milestone": dict(ms)})
         return ms
 
