@@ -1159,6 +1159,250 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         repository.list_visible_requests(consistent_read=True)
 
         self.assertEqual(resource.table.scan_kwargs, {"ConsistentRead": True})
+    def test_issue_close_reasons_override_active_labels_and_filter(self) -> None:
+        """[UT-13] Issueクローズ理由（対応完了/対応見送り）の反映とフィルタリング.
+
+        対象: PortalConfig.resolve_status_from_labels() / WebhookSyncService._handle_issues_event() / PortalService.list_requests()
+        条件: 進行中ラベル付きIssueを state_reason=completed / not_planned でクローズ、ラベルのみ status:not-planned でクローズ、再オープンを検証
+        期待値: クローズ時は進行中ラベルより完了状態が優先され、active/released/not_planned/closed_all で絞り込める
+        """
+        r1 = self.portal.create_request(
+            title="リリース完了予定の要望",
+            category_id="feature",
+            answers={
+                "background": "背景",
+                "proposal": "提案",
+                "priority": "中（業務効率化のため改善したい）",
+            },
+            attachment_ids=[],
+            user_email="a@customer.co.jp",
+            user_name="A",
+            user_sub="sub-a",
+        )
+        r2 = self.portal.create_request(
+            title="見送り予定の要望",
+            category_id="feature",
+            answers={
+                "background": "背景",
+                "proposal": "提案",
+                "priority": "低（将来的に検討してほしい）",
+            },
+            attachment_ids=[],
+            user_email="b@customer.co.jp",
+            user_name="B",
+            user_sub="sub-b",
+        )
+        r3 = self.portal.create_request(
+            title="対応中の要望",
+            category_id="bug",
+            answers={
+                "screen": "画面",
+                "steps": "手順",
+                "expected_and_actual": "結果",
+                "severity": "中・低（表示崩れや軽微な不具合）",
+            },
+            attachment_ids=[],
+            user_email="c@customer.co.jp",
+            user_name="C",
+            user_sub="sub-c",
+        )
+
+        # Close r1 as completed while status:in-progress label is still attached
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "closed",
+                "issue": {
+                    "number": 101,
+                    "title": r1["title"],
+                    "state": "closed",
+                    "state_reason": "completed",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:feature"},
+                        {"name": "status:in-progress"},
+                    ],
+                },
+            },
+        )
+        # PR 未マージのクローズは「リリースなし」
+        d1_nopr = self.portal.get_request_detail(r1["request_id"])
+        self.assertEqual(d1_nopr["status"], "not_planned")
+        # 紐づく PR がマージされると「リリース済」
+        res_pr = self.webhook.handle_event(
+            "pull_request",
+            {
+                "action": "closed",
+                "pull_request": {
+                    "number": 7,
+                    "merged": True,
+                    "title": "feat",
+                    "body": "Closes #101",
+                },
+            },
+        )
+        self.assertEqual(res_pr["action"], "pull_request_merged")
+        d1 = self.portal.get_request_detail(r1["request_id"])
+        self.assertEqual(d1["status"], "released")
+        self.assertEqual(d1["status_label"], "完了（リリース済）")
+        self.assertTrue(d1["is_closed"])
+        self.assertEqual(d1["close_reason"], "completed")
+
+        # Close r2 as not_planned while status:in-review label is still attached
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "closed",
+                "issue": {
+                    "number": 102,
+                    "title": r2["title"],
+                    "state": "closed",
+                    "state_reason": "not_planned",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:feature"},
+                        {"name": "status:in-review"},
+                    ],
+                },
+            },
+        )
+        d2 = self.portal.get_request_detail(r2["request_id"])
+        self.assertEqual(d2["status"], "not_planned")
+        self.assertEqual(d2["status_label"], "完了（リリースなし）")
+        self.assertTrue(d2["is_closed"])
+        self.assertEqual(d2["close_reason"], "not_planned")
+
+        # Verify filtering
+        self.assertEqual(
+            [x["request_id"] for x in self.portal.list_requests(status="active")],
+            [r3["request_id"]],
+        )
+        self.assertEqual(
+            [x["request_id"] for x in self.portal.list_requests(status="released")],
+            [r1["request_id"]],
+        )
+        self.assertEqual(
+            [x["request_id"] for x in self.portal.list_requests(status="not_planned")],
+            [r2["request_id"]],
+        )
+        self.assertEqual(
+            {x["request_id"] for x in self.portal.list_requests(status="closed_all")},
+            {r1["request_id"], r2["request_id"]},
+        )
+
+        # Label-based not-planned when state_reason is omitted
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "closed",
+                "issue": {
+                    "number": 103,
+                    "title": r3["title"],
+                    "state": "closed",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:bug"},
+                        {"name": "status:not-planned"},
+                    ],
+                },
+            },
+        )
+        self.assertEqual(self.portal.get_request_detail(r3["request_id"])["status"], "not_planned")
+
+        # Reopening restores active status from remaining label
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "reopened",
+                "issue": {
+                    "number": 101,
+                    "title": r1["title"],
+                    "state": "open",
+                    "state_reason": "reopened",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:feature"},
+                        {"name": "status:in-progress"},
+                    ],
+                },
+            },
+        )
+        d1_reopen = self.portal.get_request_detail(r1["request_id"])
+        self.assertEqual(d1_reopen["status"], "in_progress")
+        self.assertFalse(d1_reopen["is_closed"])
+        self.assertIsNone(d1_reopen["close_reason"])
+
+    def test_release_requires_merged_pr_and_later_status_wins(self) -> None:
+        """[UT-14] リリース済は紐づく PR マージ時のみ・複数 status ラベルは後方定義を優先.
+
+        対象: PortalConfig.resolve_status_from_labels() / WebhookSyncService._handle_pull_request_event()
+        条件: PR マージが Issue クローズより先に到着、未マージ PR、ラベル累積
+        期待値: マージ済 PR 参照時のみ released、それ以外のクローズは not_planned、ラベルは後方定義が優先
+        """
+        cfg = self.webhook.config
+        base = ["customer-portal", "category:feature"]
+        self.assertEqual(
+            cfg.resolve_status_from_labels(["status:planned", "status:in-review"], "open"),
+            "planned",
+        )
+        self.assertEqual(
+            cfg.resolve_status_from_labels(
+                ["status:in-review", "status:in-progress", "status:planned"], "open"
+            ),
+            "in_progress",
+        )
+        self.assertEqual(cfg.resolve_status_from_labels(base, "closed", "completed"), "not_planned")
+        self.assertEqual(
+            cfg.resolve_status_from_labels(base + ["status:released"], "closed", "completed"),
+            "released",
+        )
+        self.assertEqual(
+            cfg.resolve_status_from_labels(base + ["status:released"], "open"),
+            "released",
+        )
+        self.assertEqual(
+            cfg.resolve_status_from_labels(base, "closed", "completed", True), "released"
+        )
+
+        r = self.portal.create_request(
+            title="PR先行マージ",
+            category_id="feature",
+            answers={
+                "background": "背景",
+                "proposal": "提案",
+                "priority": "中（業務効率化のため改善したい）",
+            },
+            attachment_ids=[],
+            user_email="a@customer.co.jp",
+            user_name="A",
+            user_sub="sub-a",
+        )
+        num = self.portal.repo.get_request(r["request_id"]).github_issue_number
+        # 未マージ PR は無視
+        res = self.webhook.handle_event(
+            "pull_request",
+            {"action": "closed", "pull_request": {"number": 9, "merged": False, "body": f"Fixes #{num}"}},
+        )
+        self.assertEqual(res["action"], "ignored_pull_request_not_merged")
+        # PR マージ（Issue はまだオープン）→ 後から Issue クローズ
+        self.webhook.handle_event(
+            "pull_request",
+            {"action": "closed", "pull_request": {"number": 9, "merged": True, "body": f"Fixes #{num}"}},
+        )
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "closed",
+                "issue": {
+                    "number": num,
+                    "title": r["title"],
+                    "state": "closed",
+                    "state_reason": "completed",
+                    "labels": [{"name": n} for n in base + ["status:in-review"]],
+                },
+            },
+        )
+        self.assertEqual(self.portal.get_request_detail(r["request_id"])["status"], "released")
 
 
 if __name__ == "__main__":

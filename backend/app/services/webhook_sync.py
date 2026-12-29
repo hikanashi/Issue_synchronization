@@ -31,6 +31,11 @@ HTML_IMG_RE = re.compile(r'<img\s+[^>]*src=["\'](https?://[^"\']+)["\'][^>]*>', 
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
+CLOSING_KEYWORD_RE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE
+)
+
+
 def verify_github_signature(
     payload_bytes: bytes, signature_header: str | None, webhook_secret: str
 ) -> None:
@@ -111,6 +116,8 @@ class WebhookSyncService:
             return self._handle_issue_comment_event(payload)
         if event_type == "milestone":
             return self._handle_milestone_event(payload)
+        if event_type == "pull_request":
+            return self._handle_pull_request_event(payload)
         return {"status": "ignored", "action": f"unsupported_event:{event_type}"}
 
     def _find_tracked_request(
@@ -246,7 +253,14 @@ class WebhookSyncService:
 
         assert category is not None
         gh_state = str(issue.get("state", "open"))
-        resolved_status = self.config.resolve_status_from_labels(labels, gh_state)
+        raw_reason = issue.get("state_reason")
+        gh_state_reason = str(raw_reason).strip() if raw_reason else None
+        resolved_status = self.config.resolve_status_from_labels(
+            labels,
+            gh_state,
+            gh_state_reason,
+            bool(existing and existing.merged_pr_number),
+        )
 
         if existing is not None:
             ms_id, ms_title, ms_due = self._upsert_milestone_from_payload(
@@ -255,6 +269,7 @@ class WebhookSyncService:
             existing.title = str(issue.get("title", existing.title))
             existing.category_id = category.id
             existing.github_state = gh_state
+            existing.github_state_reason = gh_state_reason
             existing.status = resolved_status
             existing.milestone_id = ms_id
             existing.milestone_title = ms_title
@@ -296,6 +311,7 @@ class WebhookSyncService:
             status=resolved_status,
             github_issue_number=issue_number,
             github_state=gh_state,
+            github_state_reason=gh_state_reason,
             form_answers={},
             customer_markdown=rewritten_body,
             created_by_email="",
@@ -318,6 +334,28 @@ class WebhookSyncService:
             "action": "imported_agency_issue" if created else "duplicate_agency_issue_ignored",
             "request_id": new_req_id,
         }
+
+    def _handle_pull_request_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """マージされた PR が closing keyword で参照する Issue を「リリース済」にする。"""
+        pr = payload.get("pull_request") or {}
+        if str(payload.get("action", "")) != "closed" or not pr.get("merged"):
+            return {"status": "ignored", "action": "ignored_pull_request_not_merged"}
+        pr_number = int(pr.get("number") or payload.get("number") or 0)
+        text = f"{pr.get('title') or ''}\n{pr.get('body') or ''}"
+        issue_numbers = {int(m.group(1)) for m in CLOSING_KEYWORD_RE.finditer(text)}
+        now = utc_now_iso()
+        updated: list[str] = []
+        for number in sorted(issue_numbers):
+            rec = self._find_tracked_request(number, None)
+            if rec is None:
+                continue
+            rec.merged_pr_number = pr_number
+            if rec.github_state == "closed":
+                rec.status = "released"
+            rec.updated_at = now
+            self.repo.save_request(rec)
+            updated.append(rec.request_id)
+        return {"status": "ok", "action": "pull_request_merged", "updated": updated}
 
     def _handle_issue_comment_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action", ""))

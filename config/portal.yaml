@@ -6,6 +6,9 @@ public_comment_prefixes:
   - "/public"
   - "[顧客共有]"
 
+# 複数の status ラベルが付いている場合は、後（下）に定義したものが優先されます。
+# 前のラベルを外さずに順次ラベルを追加するだけでステータスが進みます。
+# クローズ時は、紐づく PR がマージ済み、または status:released ラベルありなら「リリース済」、それ以外は「リリースなし」になります。
 status_label_mapping:
   "status:in-review":
     id: "in_review"
@@ -18,4 +21,7 @@ status_label_mapping:
     label: "開発中"
   "status:released":
     id: "released"
-    label: "リリース済"
+    label: "完了（リリース済）"
+  "status:not-planned":
+    id: "not_planned"
+    label: "完了（リリースなし）"

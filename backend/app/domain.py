@@ -50,7 +50,7 @@ class CustomerRequestRecord:
     request_id: str
     title: str
     category_id: str
-    status: str  # open | in_review | planned | in_progress | released | closed
+    status: str  # open | in_review | planned | in_progress | released | not_planned | closed
     github_issue_number: int
     github_state: str  # open | closed
     form_answers: dict[str, Any]
@@ -59,6 +59,8 @@ class CustomerRequestRecord:
     created_by_name: str
     source: str  # portal | github
     is_visible: bool = True
+    github_state_reason: str | None = None
+    merged_pr_number: int | None = None
     milestone_id: int | None = None
     milestone_title: str | None = None
     milestone_due_on: str | None = None
@@ -88,6 +90,16 @@ class CustomerRequestRecord:
             created_by_name=str(data.get("created_by_name", "")),
             source=str(data.get("source", "portal")),
             is_visible=bool(data.get("is_visible", True)),
+            github_state_reason=(
+                str(data["github_state_reason"])
+                if data.get("github_state_reason") is not None
+                else None
+            ),
+            merged_pr_number=(
+                int(data["merged_pr_number"])
+                if data.get("merged_pr_number") is not None
+                else None
+            ),
             milestone_id=int(data["milestone_id"]) if data.get("milestone_id") is not None else None,
             milestone_title=data.get("milestone_title"),
             milestone_due_on=data.get("milestone_due_on"),
