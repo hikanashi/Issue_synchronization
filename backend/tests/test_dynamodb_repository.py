@@ -13,7 +13,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.domain import AttachmentMeta
+from app.domain import AttachmentMeta, CustomerRequestRecord
 from app.repositories.store import DynamoDBRepository
 
 
@@ -52,6 +52,7 @@ class _FakeRequestsTable:
         self.attachment = attachment
         self.fail_code = fail_code
         self.last_update_kwargs: dict[str, Any] = {}
+        self.last_put_kwargs: dict[str, Any] = {}
 
     def update_item(self, **kwargs: Any) -> dict[str, Any]:
         self.last_update_kwargs = kwargs
@@ -60,6 +61,12 @@ class _FakeRequestsTable:
         if self.attachment is None:
             return {}
         return {"Attributes": {"attachment": self.attachment.to_dict()}}
+
+    def put_item(self, **kwargs: Any) -> dict[str, Any]:
+        self.last_put_kwargs = kwargs
+        if self.fail_code:
+            raise _FakeClientError({"Error": {"Code": self.fail_code}}, "PutItem")
+        return {}
 
 
 class _FakeDdbResource:
@@ -71,6 +78,97 @@ class _FakeDdbResource:
 
 
 class DynamoDBRepositoryAttachmentTestCase(unittest.TestCase):
+    def test_save_request_if_version_uses_revision_condition(self) -> None:
+        prev = _install_botocore_stub()
+        try:
+            table = _FakeRequestsTable()
+            repo = DynamoDBRepository(
+                requests_table_name="req",
+                comments_table_name="cmt",
+                milestones_table_name="ms",
+                dynamodb_resource=_FakeDdbResource(table),
+            )
+            record = CustomerRequestRecord(
+                request_id="req_101",
+                title="Versioned request",
+                category_id="feature",
+                status="open",
+                github_issue_number=101,
+                github_state="open",
+                form_answers={},
+                customer_markdown="",
+                created_by_email="",
+                created_by_name="",
+                source="portal",
+                revision=4,
+            )
+
+            self.assertTrue(repo.save_request_if_version(record, expected_revision=4))
+            kwargs = table.last_put_kwargs
+            self.assertEqual(kwargs["Item"]["revision"], 5)
+            self.assertEqual(
+                kwargs["ConditionExpression"],
+                "attribute_exists(request_id) AND #revision = :expected",
+            )
+            self.assertEqual(kwargs["ExpressionAttributeNames"], {"#revision": "revision"})
+            self.assertEqual(kwargs["ExpressionAttributeValues"], {":expected": 4})
+        finally:
+            _restore_botocore_stub(*prev)
+
+    def test_save_request_if_version_returns_false_on_conflict(self) -> None:
+        prev = _install_botocore_stub()
+        try:
+            table = _FakeRequestsTable(fail_code="ConditionalCheckFailedException")
+            repo = DynamoDBRepository(
+                requests_table_name="req",
+                comments_table_name="cmt",
+                milestones_table_name="ms",
+                dynamodb_resource=_FakeDdbResource(table),
+            )
+            record = CustomerRequestRecord(
+                request_id="req_101",
+                title="Legacy request",
+                category_id="feature",
+                status="open",
+                github_issue_number=101,
+                github_state="open",
+                form_answers={},
+                customer_markdown="",
+                created_by_email="",
+                created_by_name="",
+                source="portal",
+            )
+
+            self.assertFalse(repo.save_request_if_version(record, expected_revision=0))
+            self.assertEqual(
+                table.last_put_kwargs["ConditionExpression"],
+                "attribute_exists(request_id) AND "
+                "(attribute_not_exists(#revision) OR #revision = :expected)",
+            )
+        finally:
+            _restore_botocore_stub(*prev)
+
+    def test_atomic_request_update_increments_revision(self) -> None:
+        prev = _install_botocore_stub()
+        try:
+            table = _FakeRequestsTable()
+            repo = DynamoDBRepository(
+                requests_table_name="req",
+                comments_table_name="cmt",
+                milestones_table_name="ms",
+                dynamodb_resource=_FakeDdbResource(table),
+            )
+
+            repo.update_request_comment_count("req_101", 2, "2026-01-01T00:00:00Z")
+
+            kwargs = table.last_update_kwargs
+            self.assertIn("#revision", kwargs["UpdateExpression"])
+            self.assertEqual(kwargs["ExpressionAttributeNames"], {"#revision": "revision"})
+            self.assertEqual(kwargs["ExpressionAttributeValues"][":zero"], 0)
+            self.assertEqual(kwargs["ExpressionAttributeValues"][":one"], 1)
+        finally:
+            _restore_botocore_stub(*prev)
+
     def test_set_request_body_sync_pending_aliases_attribute_names(self) -> None:
         prev = _install_botocore_stub()
         try:

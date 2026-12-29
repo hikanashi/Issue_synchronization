@@ -343,14 +343,8 @@ class PortalService:
 
     def _serialize_request_summary(self, rec: CustomerRequestRecord) -> dict[str, Any]:
         cat = self.config.get_category(rec.category_id)
-        reason = (rec.github_state_reason or "").strip().lower()
-        effective_status = rec.status
-        if effective_status == "closed":
-            effective_status = (
-                "not_planned" if reason in ("not_planned", "duplicate") else "released"
-            )
-        # 「クローズ済み」は GitHub 上の state のみで判定（ラベルだけの released は未クローズ）
-        is_closed = rec.github_state == "closed" or rec.status == "closed"
+        effective_status = rec.effective_status
+        is_closed = rec.is_closed
         close_reason: str | None = None
         if is_closed:
             close_reason = (

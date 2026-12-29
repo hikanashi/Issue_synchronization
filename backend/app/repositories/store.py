@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from threading import RLock
 from typing import Any, Protocol
 
 from app.domain import (
@@ -18,14 +19,10 @@ def _matches_status_filter(
 ) -> bool:
     if not status_filter:
         return True
-    reason = (rec.github_state_reason or "").strip().lower()
-    is_not_planned = rec.status == "not_planned" or (
-        rec.status == "closed" and reason in ("not_planned", "duplicate")
-    )
-    is_released = rec.status == "released" or (
-        rec.status == "closed" and not is_not_planned
-    )
-    is_closed = rec.github_state == "closed" or is_released or is_not_planned
+    effective_status = rec.effective_status
+    is_released = effective_status == "released"
+    is_not_planned = effective_status == "not_planned"
+    is_closed = rec.is_closed
 
     if status_filter == "active":
         return not is_closed
@@ -40,6 +37,10 @@ def _matches_status_filter(
 
 class PortalRepository(Protocol):
     def save_request(self, record: CustomerRequestRecord) -> None: ...
+
+    def save_request_if_version(
+        self, record: CustomerRequestRecord, expected_revision: int
+    ) -> bool: ...
 
     def create_request_if_absent(self, record: CustomerRequestRecord) -> bool: ...
 
@@ -103,18 +104,37 @@ class InMemoryRepository:
 
     def __init__(self) -> None:
         self._requests: dict[str, CustomerRequestRecord] = {}
+        self._request_lock = RLock()
         self._comments: dict[str, dict[str, CommentRecord]] = {}
         self._milestones: dict[int, MilestoneRecord] = {}
         self._issued_attachments: dict[str, IssuedAttachmentRecord] = {}
 
     def save_request(self, record: CustomerRequestRecord) -> None:
-        self._requests[record.request_id] = CustomerRequestRecord.from_dict(record.to_dict())
+        with self._request_lock:
+            existing = self._requests.get(record.request_id)
+            saved = CustomerRequestRecord.from_dict(record.to_dict())
+            if existing is not None:
+                saved.revision = existing.revision + 1
+            self._requests[record.request_id] = saved
+
+    def save_request_if_version(
+        self, record: CustomerRequestRecord, expected_revision: int
+    ) -> bool:
+        with self._request_lock:
+            existing = self._requests.get(record.request_id)
+            if existing is None or existing.revision != expected_revision:
+                return False
+            saved = CustomerRequestRecord.from_dict(record.to_dict())
+            saved.revision = expected_revision + 1
+            self._requests[record.request_id] = saved
+            return True
 
     def create_request_if_absent(self, record: CustomerRequestRecord) -> bool:
-        if record.request_id in self._requests:
-            return False
-        self._requests[record.request_id] = CustomerRequestRecord.from_dict(record.to_dict())
-        return True
+        with self._request_lock:
+            if record.request_id in self._requests:
+                return False
+            self._requests[record.request_id] = CustomerRequestRecord.from_dict(record.to_dict())
+            return True
 
     def get_request(self, request_id: str) -> CustomerRequestRecord | None:
         rec = self._requests.get(request_id)
@@ -129,11 +149,13 @@ class InMemoryRepository:
     def update_request_comment_count(
         self, request_id: str, comment_count: int, updated_at: str
     ) -> None:
-        rec = self._requests.get(request_id)
-        if rec is None:
-            return
-        rec.comment_count = comment_count
-        rec.updated_at = updated_at
+        with self._request_lock:
+            rec = self._requests.get(request_id)
+            if rec is None:
+                return
+            rec.comment_count = comment_count
+            rec.updated_at = updated_at
+            rec.revision += 1
 
     def set_request_body_sync_pending(self, request_id: str, pending: bool) -> None:
         rec = self._requests.get(request_id)
@@ -149,22 +171,26 @@ class InMemoryRepository:
         milestone_due_on: str | None,
         updated_at: str,
     ) -> None:
-        rec = self._requests.get(request_id)
-        if rec is None:
-            return
-        rec.milestone_id = milestone_id
-        rec.milestone_title = milestone_title
-        rec.milestone_due_on = milestone_due_on
-        rec.updated_at = updated_at
+        with self._request_lock:
+            rec = self._requests.get(request_id)
+            if rec is None:
+                return
+            rec.milestone_id = milestone_id
+            rec.milestone_title = milestone_title
+            rec.milestone_due_on = milestone_due_on
+            rec.updated_at = updated_at
+            rec.revision += 1
 
     def set_request_visibility(
         self, request_id: str, is_visible: bool, updated_at: str
     ) -> None:
-        rec = self._requests.get(request_id)
-        if rec is None:
-            return
-        rec.is_visible = is_visible
-        rec.updated_at = updated_at
+        with self._request_lock:
+            rec = self._requests.get(request_id)
+            if rec is None:
+                return
+            rec.is_visible = is_visible
+            rec.updated_at = updated_at
+            rec.revision += 1
 
     def list_visible_requests(
         self,
@@ -303,6 +329,33 @@ class DynamoDBRepository:
         item = {k: v for k, v in record.to_dict().items() if v is not None}
         self.requests_table.put_item(Item=item)
 
+    def save_request_if_version(
+        self, record: CustomerRequestRecord, expected_revision: int
+    ) -> bool:
+        from botocore.exceptions import ClientError
+
+        item = {k: v for k, v in record.to_dict().items() if v is not None}
+        item["revision"] = expected_revision + 1
+        condition = "attribute_exists(request_id) AND #revision = :expected"
+        values: dict[str, Any] = {":expected": expected_revision}
+        if expected_revision == 0:
+            condition = (
+                "attribute_exists(request_id) AND "
+                "(attribute_not_exists(#revision) OR #revision = :expected)"
+            )
+        try:
+            self.requests_table.put_item(
+                Item=item,
+                ConditionExpression=condition,
+                ExpressionAttributeNames={"#revision": "revision"},
+                ExpressionAttributeValues=values,
+            )
+            return True
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+
     def create_request_if_absent(self, record: CustomerRequestRecord) -> bool:
         from botocore.exceptions import ClientError
 
@@ -349,9 +402,18 @@ class DynamoDBRepository:
         try:
             self.requests_table.update_item(
                 Key={"request_id": request_id},
-                UpdateExpression="SET comment_count = :cc, updated_at = :ua",
+                UpdateExpression=(
+                    "SET comment_count = :cc, updated_at = :ua, "
+                    "#revision = if_not_exists(#revision, :zero) + :one"
+                ),
                 ConditionExpression="attribute_exists(request_id)",
-                ExpressionAttributeValues={":cc": comment_count, ":ua": updated_at},
+                ExpressionAttributeNames={"#revision": "revision"},
+                ExpressionAttributeValues={
+                    ":cc": comment_count,
+                    ":ua": updated_at,
+                    ":zero": 0,
+                    ":one": 1,
+                },
             )
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
@@ -389,13 +451,31 @@ class DynamoDBRepository:
             if milestone_id is None:
                 self.requests_table.update_item(
                     Key={"request_id": request_id},
-                    UpdateExpression="SET updated_at = :ua REMOVE milestone_id, milestone_title, milestone_due_on",
+                    UpdateExpression=(
+                        "SET updated_at = :ua, "
+                        "#revision = if_not_exists(#revision, :zero) + :one "
+                        "REMOVE milestone_id, milestone_title, milestone_due_on"
+                    ),
                     ConditionExpression="attribute_exists(request_id)",
-                    ExpressionAttributeValues={":ua": updated_at},
+                    ExpressionAttributeNames={"#revision": "revision"},
+                    ExpressionAttributeValues={
+                        ":ua": updated_at,
+                        ":zero": 0,
+                        ":one": 1,
+                    },
                 )
             else:
-                set_parts = ["milestone_id = :mid", "updated_at = :ua"]
-                values: dict[str, Any] = {":mid": milestone_id, ":ua": updated_at}
+                set_parts = [
+                    "milestone_id = :mid",
+                    "updated_at = :ua",
+                    "#revision = if_not_exists(#revision, :zero) + :one",
+                ]
+                values: dict[str, Any] = {
+                    ":mid": milestone_id,
+                    ":ua": updated_at,
+                    ":zero": 0,
+                    ":one": 1,
+                }
                 remove_parts: list[str] = []
                 if milestone_title is not None:
                     set_parts.append("milestone_title = :mt")
@@ -414,6 +494,7 @@ class DynamoDBRepository:
                     Key={"request_id": request_id},
                     UpdateExpression=expr,
                     ConditionExpression="attribute_exists(request_id)",
+                    ExpressionAttributeNames={"#revision": "revision"},
                     ExpressionAttributeValues=values,
                 )
         except ClientError as exc:
@@ -428,9 +509,18 @@ class DynamoDBRepository:
         try:
             self.requests_table.update_item(
                 Key={"request_id": request_id},
-                UpdateExpression="SET is_visible = :vis, updated_at = :ua",
+                UpdateExpression=(
+                    "SET is_visible = :vis, updated_at = :ua, "
+                    "#revision = if_not_exists(#revision, :zero) + :one"
+                ),
                 ConditionExpression="attribute_exists(request_id)",
-                ExpressionAttributeValues={":vis": is_visible, ":ua": updated_at},
+                ExpressionAttributeNames={"#revision": "revision"},
+                ExpressionAttributeValues={
+                    ":vis": is_visible,
+                    ":ua": updated_at,
+                    ":zero": 0,
+                    ":one": 1,
+                },
             )
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":

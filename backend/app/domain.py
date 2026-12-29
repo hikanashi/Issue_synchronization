@@ -69,6 +69,22 @@ class CustomerRequestRecord:
     github_body_sync_pending: bool = False
     created_at: str = field(default_factory=utc_now_iso)
     updated_at: str = field(default_factory=utc_now_iso)
+    revision: int = 0
+
+    @property
+    def effective_status(self) -> str:
+        if self.github_state == "closed" or self.status == "closed":
+            reason = (self.github_state_reason or "").strip().lower()
+            if self.status == "not_planned" or reason in ("not_planned", "duplicate"):
+                return "not_planned"
+            if self.status == "released" or self.merged_pr_number is not None:
+                return "released"
+            return "not_planned"
+        return self.status
+
+    @property
+    def is_closed(self) -> bool:
+        return self.github_state == "closed" or self.status == "closed"
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -110,6 +126,7 @@ class CustomerRequestRecord:
             github_body_sync_pending=bool(data.get("github_body_sync_pending", False)),
             created_at=str(data.get("created_at", utc_now_iso())),
             updated_at=str(data.get("updated_at", utc_now_iso())),
+            revision=int(data.get("revision", 0)),
         )
 
 
