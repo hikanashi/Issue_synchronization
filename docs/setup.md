@@ -128,7 +128,7 @@ GH_API_BASE="https://api.github.com"
 
 ### 1.2 方法 A（推奨・設定ミス防止）: GitHub App Manifest フローで作成
 
-権限（`Issues: Read and write`、`Metadata: Read-only`）と Webhook イベント（`issues`, `issue_comment`, `milestone`）を設定して App を作成します。Webhook は初期状態で無効にし、秘密鍵は `0600` で保存します。
+権限（`Issues: Read and write`、`Pull requests: Read-only`、`Metadata: Read-only`）と Webhook イベント（`issues`, `issue_comment`, `milestone`, `pull_request`）を設定して App を作成します。Webhook は初期状態で無効にし、秘密鍵は `0600` で保存します。
 
 ```bash
 export PRIVATE_KEY_PATH="$PWD/private-key.pem"
@@ -147,9 +147,10 @@ Organization Settings > Developer settings > **GitHub Apps** > **New GitHub App*
 
 - **Repository permissions**:
   - **Issues**: `Read and write`
+  - **Pull requests**: `Read-only`（既存 App は権限を追加後、対象リポジトリへの Installation を更新）
   - **Metadata**: `Read-only`（必須デフォルト）
 - **Subscribe to events (Webhook)**:
-  - `Issues` / `Issue comment` / `Milestone`
+  - `Issues` / `Issue comment` / `Milestone` / `Pull request`
 - **Webhook URL**: 作成時は仮URL（`https://example.com/webhooks/github`）を指定し、Webhook を無効にします。`terraform apply` が実際の API Gateway URL を設定します。
 - **Webhook Secret**: 初回 `terraform apply` がランダムな 64 文字のシークレットを SSM と GitHub App に設定します。
 - 作成後、**Private Key (`.pem`)** をダウンロードし、対象リポジトリ 1 つのみに限定して **Install App** を実行します。
@@ -420,7 +421,11 @@ AWS_REGION="ap-northeast-1" \
 
 2. **マイルストーン・進行状況の共有**
    - Issueに **Milestone** を設定すると、顧客ポータルのマイルストーン一覧・要望一覧にリリース予定日付きで反映されます（公開中の顧客要望に1件以上紐づいているマイルストーンのみ表示されます）。
-   - Issueに `status:in-review`（検討中）、`status:planned`（対応予定）、`status:in-progress`（開発中）、`status:released`（リリース済）ラベルを付与すると、顧客側のステータスバッジが更新されます。
+   - Issueに `status:in-review`（検討中）、`status:planned`（対応予定）、`status:in-progress`（開発中）、`status:released`（完了（リリース済））、`status:not-planned`（完了（リリースなし））ラベルを付与すると、顧客側のステータスバッジが更新されます。
+   - **Issue をクローズすると進行中ラベルが付いたままでもポータル上は「完了」として表示されます**：
+     - **既定は `完了（リリースなし）`**（PR なしのクローズ、Close as not planned も同様）。
+     - **`完了（リリース済）` になるのは、Issue に紐づく PR（本文に `Closes #<番号>` / `Fixes #<番号>` / `Resolves #<番号>`）がマージされた時、または `status:released` ラベルが付与された時のみ**です（`pull_request` Webhook を利用）。
+     - 複数の `status:*` ラベルが付いている場合は `config/portal.yaml` の後方に定義したものが優先されます。
    - **`gh` CLI 例**:
      ```bash
      # リリースマイルストーン作成

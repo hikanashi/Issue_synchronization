@@ -31,6 +31,14 @@ HTML_IMG_RE = re.compile(r'<img\s+[^>]*src=["\'](https?://[^"\']+)["\'][^>]*>', 
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
+CLOSING_KEYWORD_RE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+"
+    r"(?:(?P<repository>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)"
+    r"(?P<issue_number>\d+)\b",
+    re.IGNORECASE,
+)
+
+
 def verify_github_signature(
     payload_bytes: bytes, signature_header: str | None, webhook_secret: str
 ) -> None:
@@ -69,6 +77,8 @@ def sanitize_agency_issue_body(raw_body: str | None) -> str:
 
 class WebhookSyncService:
     """Synchronizes eligible GitHub Enterprise Cloud events into isolated DynamoDB tables."""
+
+    REQUEST_UPDATE_ATTEMPTS = 5
 
     def __init__(
         self,
@@ -111,6 +121,8 @@ class WebhookSyncService:
             return self._handle_issue_comment_event(payload)
         if event_type == "milestone":
             return self._handle_milestone_event(payload)
+        if event_type == "pull_request":
+            return self._handle_pull_request_event(payload)
         return {"status": "ignored", "action": f"unsupported_event:{event_type}"}
 
     def _find_tracked_request(
@@ -130,6 +142,28 @@ class WebhookSyncService:
 
         # 3. Secondary index fallback
         return self.repo.get_request_by_issue_number(issue_number)
+
+    def _apply_merged_pr_number(
+        self,
+        record: CustomerRequestRecord,
+        pr_number: int,
+        updated_at: str,
+    ) -> CustomerRequestRecord | None:
+        for attempt in range(self.REQUEST_UPDATE_ATTEMPTS):
+            if record.merged_pr_number is None or record.merged_pr_number < pr_number:
+                record.merged_pr_number = pr_number
+            if record.github_state == "closed":
+                record.status = "released"
+            record.updated_at = updated_at
+            if self.repo.save_request_if_version(record, record.revision):
+                return record
+            record = self.repo.get_request(record.request_id)
+            if record is None:
+                return None
+        raise RuntimeError(
+            f"Could not update request {record.request_id} after "
+            f"{self.REQUEST_UPDATE_ATTEMPTS} revision conflicts"
+        )
 
     def _mirror_images_to_s3(
         self, markdown_text: str
@@ -203,6 +237,12 @@ class WebhookSyncService:
         self.repo.save_milestone(record)
         return ms_id, title, due_date
 
+    def _prune_milestone_if_unlinked(self, milestone_id: int) -> None:
+        if not self.repo.list_visible_requests(
+            milestone_id=milestone_id, consistent_read=True
+        ):
+            self.repo.delete_milestone(milestone_id)
+
     def _handle_issues_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action", ""))
         issue = payload.get("issue") or {}
@@ -238,30 +278,47 @@ class WebhookSyncService:
         # Hide tracked request whenever either whitelist label is missing or issue is deleted
         if existing is not None and (not is_eligible or action == "deleted"):
             self.repo.set_request_visibility(existing.request_id, False, now)
+            if existing.milestone_id is not None:
+                self._prune_milestone_if_unlinked(existing.milestone_id)
             return {
                 "status": "ok",
                 "action": "hidden_request",
                 "request_id": existing.request_id,
             }
 
+        if existing is not None:
+            pending_pr_number = self.repo.get_pending_merged_pr_number(issue_number)
+            if pending_pr_number is not None:
+                existing = self._apply_merged_pr_number(existing, pending_pr_number, now)
+                if existing is None:
+                    return {"status": "ignored", "action": "request_removed_during_update"}
+                self.repo.delete_pending_merged_pr_number(issue_number, pending_pr_number)
+
+        pending_pr_number = (
+            self.repo.get_pending_merged_pr_number(issue_number)
+            if existing is None
+            else None
+        )
         assert category is not None
         gh_state = str(issue.get("state", "open"))
-        resolved_status = self.config.resolve_status_from_labels(labels, gh_state)
+        raw_reason = issue.get("state_reason")
+        gh_state_reason = str(raw_reason).strip() if raw_reason else None
+        resolved_status = self.config.resolve_status_from_labels(
+            labels,
+            gh_state,
+            gh_state_reason,
+            bool(
+                (existing and existing.merged_pr_number)
+                or pending_pr_number is not None
+            ),
+        )
 
         if existing is not None:
             ms_id, ms_title, ms_due = self._upsert_milestone_from_payload(
                 issue.get("milestone")
             )
-            existing.title = str(issue.get("title", existing.title))
-            existing.category_id = category.id
-            existing.github_state = gh_state
-            existing.status = resolved_status
-            existing.milestone_id = ms_id
-            existing.milestone_title = ms_title
-            existing.milestone_due_on = ms_due
-            existing.is_visible = True
-            existing.updated_at = now
-            # Sync edited body & attachments for agency-created (GitHub-origin) requests
+            rewritten_body: str | None = None
+            mirrored_atts: list[AttachmentMeta] | None = None
             if existing.source == "github" and action in (
                 "edited",
                 "opened",
@@ -270,13 +327,51 @@ class WebhookSyncService:
             ):
                 raw_body = sanitize_agency_issue_body(issue.get("body"))
                 rewritten_body, mirrored_atts = self._mirror_images_to_s3(raw_body)
-                existing.customer_markdown = rewritten_body
-                existing.attachments = mirrored_atts
-            self.repo.save_request(existing)
+
+            updated_record: CustomerRequestRecord | None = None
+            previous_milestone_id: int | None = None
+            record = existing
+            for attempt in range(self.REQUEST_UPDATE_ATTEMPTS):
+                previous_milestone_id = record.milestone_id
+                resolved_status = self.config.resolve_status_from_labels(
+                    labels,
+                    gh_state,
+                    gh_state_reason,
+                    bool(record.merged_pr_number),
+                )
+                record.title = str(issue.get("title", record.title))
+                record.category_id = category.id
+                record.github_state = gh_state
+                record.github_state_reason = gh_state_reason
+                record.status = resolved_status
+                record.milestone_id = ms_id
+                record.milestone_title = ms_title
+                record.milestone_due_on = ms_due
+                record.is_visible = True
+                record.updated_at = now
+                if rewritten_body is not None and mirrored_atts is not None:
+                    record.customer_markdown = rewritten_body
+                    record.attachments = mirrored_atts
+                if self.repo.save_request_if_version(record, record.revision):
+                    updated_record = record
+                    break
+                record = self.repo.get_request(existing.request_id)
+                if record is None:
+                    break
+            else:
+                raise RuntimeError(
+                    f"Could not update request {existing.request_id} after "
+                    f"{self.REQUEST_UPDATE_ATTEMPTS} revision conflicts"
+                )
+
+            if updated_record is None:
+                return {"status": "ignored", "action": "request_removed_during_update"}
+            if previous_milestone_id is not None and previous_milestone_id != ms_id:
+                self._prune_milestone_if_unlinked(previous_milestone_id)
             return {
                 "status": "ok",
                 "action": "updated_request",
-                "request_id": existing.request_id,
+                "request_id": updated_record.request_id,
             }
 
         # Avoid racing portal create_request() by skipping brand-new portal-origin opened events
@@ -296,11 +391,13 @@ class WebhookSyncService:
             status=resolved_status,
             github_issue_number=issue_number,
             github_state=gh_state,
+            github_state_reason=gh_state_reason,
             form_answers={},
             customer_markdown=rewritten_body,
             created_by_email="",
             created_by_name=self.developer_display_name,
             source="github",
+            merged_pr_number=pending_pr_number,
             is_visible=True,
             milestone_id=ms_id,
             milestone_title=ms_title,
@@ -313,11 +410,66 @@ class WebhookSyncService:
         created = self.repo.create_request_if_absent(new_record)
         if created:
             self._upsert_milestone_from_payload(issue.get("milestone"))
+            if pending_pr_number is not None:
+                self.repo.delete_pending_merged_pr_number(issue_number, pending_pr_number)
+            pending_after_create = self.repo.get_pending_merged_pr_number(issue_number)
+            if pending_after_create is not None:
+                created_record = self.repo.get_request(new_req_id)
+                if created_record is not None:
+                    updated_record = self._apply_merged_pr_number(
+                        created_record,
+                        pending_after_create,
+                        now,
+                    )
+                    if updated_record is not None:
+                        self.repo.delete_pending_merged_pr_number(
+                            issue_number,
+                            pending_after_create,
+                        )
         return {
             "status": "ok",
             "action": "imported_agency_issue" if created else "duplicate_agency_issue_ignored",
             "request_id": new_req_id,
         }
+
+    def _handle_pull_request_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """マージされた PR が closing keyword で参照する Issue を「リリース済」にする。"""
+        pr = payload.get("pull_request") or {}
+        if str(payload.get("action", "")) != "closed" or not pr.get("merged"):
+            return {"status": "ignored", "action": "ignored_pull_request_not_merged"}
+        repository = payload.get("repository") or {}
+        default_branch = str(repository.get("default_branch") or "")
+        base = pr.get("base") or {}
+        if not default_branch or str(base.get("ref") or "") != default_branch:
+            return {"status": "ignored", "action": "ignored_pull_request_non_default_branch"}
+
+        pr_number = int(pr.get("number") or payload.get("number") or 0)
+        body = str(pr.get("body") or "")
+        target_repo = (
+            self.expected_repo_full_name
+            or str(repository.get("full_name") or "").strip().lower()
+        )
+        issue_numbers = {
+            int(match.group("issue_number"))
+            for match in CLOSING_KEYWORD_RE.finditer(body)
+            if not match.group("repository")
+            or match.group("repository").lower() == target_repo
+        }
+        now = utc_now_iso()
+        updated: list[str] = []
+        for number in sorted(issue_numbers):
+            self.repo.save_pending_merged_pr_number(number, pr_number)
+            pending_pr_number = self.repo.get_pending_merged_pr_number(number)
+            if pending_pr_number is None:
+                continue
+            rec = self._find_tracked_request(number, None)
+            if rec is None:
+                continue
+            updated_record = self._apply_merged_pr_number(rec, pending_pr_number, now)
+            if updated_record is not None:
+                self.repo.delete_pending_merged_pr_number(number, pending_pr_number)
+                updated.append(updated_record.request_id)
+        return {"status": "ok", "action": "pull_request_merged", "updated": updated}
 
     def _handle_issue_comment_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action", ""))

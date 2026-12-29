@@ -251,9 +251,12 @@ async def sim_update_sidebar(issue_number: int, request: Request) -> RedirectRes
 def sim_set_issue_state(
     issue_number: int,
     state: str = Form("open"),
+    state_reason: str = Form("completed"),
 ) -> RedirectResponse:
     try:
-        STORE.sim_set_issue_state(issue_number, state=state)
+        STORE.sim_set_issue_state(
+            issue_number, state=state, state_reason=state_reason
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Issue not found") from exc
     return RedirectResponse(url=f"/issues/{issue_number}", status_code=303)

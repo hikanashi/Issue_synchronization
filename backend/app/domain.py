@@ -50,7 +50,7 @@ class CustomerRequestRecord:
     request_id: str
     title: str
     category_id: str
-    status: str  # open | in_review | planned | in_progress | released | closed
+    status: str  # open | in_review | planned | in_progress | released | not_planned | closed
     github_issue_number: int
     github_state: str  # open | closed
     form_answers: dict[str, Any]
@@ -59,6 +59,8 @@ class CustomerRequestRecord:
     created_by_name: str
     source: str  # portal | github
     is_visible: bool = True
+    github_state_reason: str | None = None
+    merged_pr_number: int | None = None
     milestone_id: int | None = None
     milestone_title: str | None = None
     milestone_due_on: str | None = None
@@ -67,6 +69,22 @@ class CustomerRequestRecord:
     github_body_sync_pending: bool = False
     created_at: str = field(default_factory=utc_now_iso)
     updated_at: str = field(default_factory=utc_now_iso)
+    revision: int = 0
+
+    @property
+    def effective_status(self) -> str:
+        if self.github_state == "closed" or self.status == "closed":
+            if self.status == "released" or self.merged_pr_number is not None:
+                return "released"
+            reason = (self.github_state_reason or "").strip().lower()
+            if self.status == "not_planned" or reason in ("not_planned", "duplicate"):
+                return "not_planned"
+            return "not_planned"
+        return self.status
+
+    @property
+    def is_closed(self) -> bool:
+        return self.github_state == "closed" or self.status == "closed"
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -88,6 +106,16 @@ class CustomerRequestRecord:
             created_by_name=str(data.get("created_by_name", "")),
             source=str(data.get("source", "portal")),
             is_visible=bool(data.get("is_visible", True)),
+            github_state_reason=(
+                str(data["github_state_reason"])
+                if data.get("github_state_reason") is not None
+                else None
+            ),
+            merged_pr_number=(
+                int(data["merged_pr_number"])
+                if data.get("merged_pr_number") is not None
+                else None
+            ),
             milestone_id=int(data["milestone_id"]) if data.get("milestone_id") is not None else None,
             milestone_title=data.get("milestone_title"),
             milestone_due_on=data.get("milestone_due_on"),
@@ -98,6 +126,7 @@ class CustomerRequestRecord:
             github_body_sync_pending=bool(data.get("github_body_sync_pending", False)),
             created_at=str(data.get("created_at", utc_now_iso())),
             updated_at=str(data.get("updated_at", utc_now_iso())),
+            revision=int(data.get("revision", 0)),
         )
 
 

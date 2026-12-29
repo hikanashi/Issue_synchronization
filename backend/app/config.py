@@ -54,11 +54,27 @@ class PortalConfig:
                 return cat
         return None
 
-    def resolve_status_from_labels(self, labels: list[str], github_state: str) -> str:
-        for lbl in labels:
-            if lbl in self.status_label_mapping:
-                return self.status_label_mapping[lbl].id
-        return "closed" if github_state == "closed" else "open"
+    def resolve_status_from_labels(
+        self,
+        labels: list[str],
+        github_state: str,
+        github_state_reason: str | None = None,
+        pr_merged: bool = False,
+    ) -> str:
+        """Issue のステータスを解決する。
+
+        - クローズ時: 紐づく PR がマージ済み、または status:released ラベルありの場合のみ「リリース済」、それ以外は「リリースなし」。
+        - オープン時: 複数の status ラベルがあれば portal.yaml の後方定義を優先する。
+        """
+        if github_state == "closed":
+            if pr_merged or "status:released" in set(labels):
+                return "released"
+            return "not_planned"
+        label_set = set(labels)
+        for gh_label, mapping in reversed(list(self.status_label_mapping.items())):
+            if gh_label in label_set:
+                return mapping.id
+        return "open"
 
 
 @dataclass(frozen=True)
