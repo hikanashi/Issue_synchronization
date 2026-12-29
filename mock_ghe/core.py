@@ -9,6 +9,7 @@ import zlib
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import RLock
 from typing import Any
 
 PORTAL_LABEL = "customer-portal"
@@ -192,6 +193,7 @@ class MockGheStore:
         self.repo_name = repo_name
         self.webhook_dispatcher = webhook_dispatcher
         self.state_file: Path | None = Path(state_file) if state_file else None
+        self._state_lock = RLock()
 
         self.milestones: dict[int, dict[str, Any]] = {
             1: {
@@ -244,57 +246,88 @@ class MockGheStore:
             if not isinstance(raw, dict):
                 raise ValueError("Invalid state format")
 
-            loaded_ms = raw.get("milestones")
-            if isinstance(loaded_ms, dict):
-                self.milestones = {int(k): v for k, v in loaded_ms.items()}
+            milestones = dict(self.milestones)
+            issues = dict(self.issues)
+            webhook_logs = list(self.webhook_logs)
+            next_ids = dict(self.next_ids)
 
-            loaded_issues = raw.get("issues")
-            if isinstance(loaded_issues, dict):
-                self.issues = {int(k): v for k, v in loaded_issues.items()}
+            if "milestones" in raw:
+                loaded_ms = raw["milestones"]
+                if not isinstance(loaded_ms, dict) or any(
+                    not isinstance(value, dict) for value in loaded_ms.values()
+                ):
+                    raise ValueError("Invalid milestones in state file")
+                milestones = {int(key): value for key, value in loaded_ms.items()}
 
-            loaded_logs = raw.get("webhook_logs")
-            if isinstance(loaded_logs, list):
-                self.webhook_logs = loaded_logs[:30]
+            if "issues" in raw:
+                loaded_issues = raw["issues"]
+                if not isinstance(loaded_issues, dict) or any(
+                    not isinstance(value, dict) for value in loaded_issues.values()
+                ):
+                    raise ValueError("Invalid issues in state file")
+                issues = {int(key): value for key, value in loaded_issues.items()}
 
-            loaded_next = raw.get("next_ids")
-            if isinstance(loaded_next, dict):
+            if "webhook_logs" in raw:
+                loaded_logs = raw["webhook_logs"]
+                if not isinstance(loaded_logs, list) or any(
+                    not isinstance(value, dict) for value in loaded_logs
+                ):
+                    raise ValueError("Invalid webhook logs in state file")
+                webhook_logs = loaded_logs[:30]
+
+            if "next_ids" in raw:
+                loaded_next = raw["next_ids"]
+                if not isinstance(loaded_next, dict):
+                    raise ValueError("Invalid ID counters in state file")
                 for key in ("issue", "comment", "milestone"):
                     if key in loaded_next:
-                        self.next_ids[key] = int(loaded_next[key])
+                        next_ids[key] = int(loaded_next[key])
 
-            max_issue = max(self.issues.keys(), default=0)
-            max_ms = max(self.milestones.keys(), default=0)
+            max_issue = max(issues.keys(), default=0)
+            max_ms = max(milestones.keys(), default=0)
+            for issue in issues.values():
+                comments = issue.get("comments") or []
+                if not isinstance(comments, list) or any(
+                    not isinstance(comment, dict) for comment in comments
+                ):
+                    raise ValueError("Invalid comments in issue state")
             max_cmt = max(
                 (
-                    int(c["id"])
-                    for iss in self.issues.values()
-                    for c in (iss.get("comments") or [])
-                    if "id" in c
+                    int(comment["id"])
+                    for issue in issues.values()
+                    for comment in (issue.get("comments") or [])
+                    if "id" in comment
                 ),
                 default=1000,
             )
-            self.next_ids["issue"] = max(self.next_ids["issue"], max_issue + 1)
-            self.next_ids["milestone"] = max(self.next_ids["milestone"], max_ms + 1)
-            self.next_ids["comment"] = max(self.next_ids["comment"], max_cmt + 1)
-        except Exception:
-            # Corrupted state file: re-initialize cleanly on disk
+            next_ids["issue"] = max(next_ids["issue"], max_issue + 1)
+            next_ids["milestone"] = max(next_ids["milestone"], max_ms + 1)
+            next_ids["comment"] = max(next_ids["comment"], max_cmt + 1)
+        except (OSError, TypeError, ValueError):
             self._persist()
+            return
+
+        self.milestones = milestones
+        self.issues = issues
+        self.webhook_logs = webhook_logs
+        self.next_ids = next_ids
 
     def _persist(self) -> None:
         if self.state_file is None:
             return
-        self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "milestones": {str(k): v for k, v in self.milestones.items()},
-            "issues": {str(k): v for k, v in self.issues.items()},
-            "next_ids": dict(self.next_ids),
-            "webhook_logs": self.webhook_logs[:30],
-        }
-        tmp_path = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
-        tmp_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        os.replace(tmp_path, self.state_file)
+        with self._state_lock:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "milestones": {str(k): v for k, v in self.milestones.items()},
+                "issues": {str(k): v for k, v in self.issues.items()},
+                "next_ids": dict(self.next_ids),
+                "webhook_logs": self.webhook_logs[:30],
+            }
+            tmp_path = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
+            tmp_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            os.replace(tmp_path, self.state_file)
 
     def record_webhook_log(
         self,
@@ -305,19 +338,20 @@ class MockGheStore:
         response: str,
         payload_summary: str = "",
     ) -> None:
-        self.webhook_logs.insert(
-            0,
-            {
-                "time": now_iso(),
-                "event": event_type,
-                "action": action,
-                "status": status,
-                "response": response[:400],
-                "payload_summary": payload_summary[:600],
-            },
-        )
-        del self.webhook_logs[30:]
-        self._persist()
+        with self._state_lock:
+            self.webhook_logs.insert(
+                0,
+                {
+                    "time": now_iso(),
+                    "event": event_type,
+                    "action": action,
+                    "status": status,
+                    "response": response[:400],
+                    "payload_summary": payload_summary[:600],
+                },
+            )
+            del self.webhook_logs[30:]
+            self._persist()
 
     def _dispatch(self, event_type: str, payload: dict[str, Any]) -> None:
         if self.webhook_dispatcher is None:
@@ -331,35 +365,37 @@ class MockGheStore:
     def format_issue_payload(
         self, issue: dict[str, Any], base_url: str = "http://localhost:8002"
     ) -> dict[str, Any]:
-        return {
-            "number": issue["number"],
-            "title": issue["title"],
-            "body": issue["body"],
-            "state": issue["state"],
-            "labels": [{"name": name} for name in issue["labels"]],
-            "milestone": dict(issue["milestone"]) if issue["milestone"] else None,
-            "created_at": issue["created_at"],
-            "html_url": f"{base_url.rstrip('/')}/issues/{issue['number']}",
-        }
+        with self._state_lock:
+            return {
+                "number": issue["number"],
+                "title": issue["title"],
+                "body": issue["body"],
+                "state": issue["state"],
+                "labels": [{"name": name} for name in issue["labels"]],
+                "milestone": dict(issue["milestone"]) if issue["milestone"] else None,
+                "created_at": issue["created_at"],
+                "html_url": f"{base_url.rstrip('/')}/issues/{issue['number']}",
+            }
 
     def api_create_issue(
         self, title: str, body: str = "", labels: list[str] | None = None
     ) -> dict[str, Any]:
-        num = self.next_ids["issue"]
-        self.next_ids["issue"] += 1
-        issue = {
-            "number": num,
-            "title": title,
-            "body": body,
-            "state": "open",
-            "labels": list(labels or []),
-            "milestone": None,
-            "author": "github-app[bot]",
-            "created_at": now_iso(),
-            "comments": [],
-        }
-        self.issues[num] = issue
-        self._persist()
+        with self._state_lock:
+            num = self.next_ids["issue"]
+            self.next_ids["issue"] += 1
+            issue = {
+                "number": num,
+                "title": title,
+                "body": body,
+                "state": "open",
+                "labels": list(labels or []),
+                "milestone": None,
+                "author": "github-app[bot]",
+                "created_at": now_iso(),
+                "comments": [],
+            }
+            self.issues[num] = issue
+            self._persist()
         return issue
 
     def api_update_issue(
@@ -369,30 +405,32 @@ class MockGheStore:
         title: str | None = None,
         body: str | None = None,
     ) -> dict[str, Any]:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
-        if title is not None:
-            issue["title"] = title
-        if body is not None:
-            issue["body"] = body
-        self._persist()
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
+            if title is not None:
+                issue["title"] = title
+            if body is not None:
+                issue["body"] = body
+            self._persist()
         return issue
 
     def api_create_comment(self, issue_number: int, body: str) -> dict[str, Any]:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
-        cid = self.next_ids["comment"]
-        self.next_ids["comment"] += 1
-        cmt = {
-            "id": cid,
-            "body": body,
-            "author": "github-app[bot] (Portal Sync)",
-            "created_at": now_iso(),
-        }
-        issue["comments"].append(cmt)
-        self._persist()
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
+            cid = self.next_ids["comment"]
+            self.next_ids["comment"] += 1
+            cmt = {
+                "id": cid,
+                "body": body,
+                "author": "github-app[bot] (Portal Sync)",
+                "created_at": now_iso(),
+            }
+            issue["comments"].append(cmt)
+            self._persist()
         return cmt
 
     @staticmethod
@@ -413,66 +451,66 @@ class MockGheStore:
         labels: list[str] | None = None,
         milestone_num: int | None = None,
     ) -> dict[str, Any]:
-        num = self.next_ids["issue"]
-        self.next_ids["issue"] += 1
-        milestone = (
-            dict(self.milestones[milestone_num])
-            if milestone_num is not None and milestone_num in self.milestones
-            else None
-        )
-        issue = {
-            "number": num,
-            "title": title.strip(),
-            "body": body,
-            "state": "open",
-            "labels": self._dedupe_labels(labels),
-            "milestone": milestone,
-            "author": "dev-engineer",
-            "created_at": now_iso(),
-            "comments": [],
-        }
-        self.issues[num] = issue
-        self._persist()
-        self._dispatch(
-            "issues", {"action": "opened", "issue": self.format_issue_payload(issue)}
-        )
+        with self._state_lock:
+            num = self.next_ids["issue"]
+            self.next_ids["issue"] += 1
+            milestone = (
+                dict(self.milestones[milestone_num])
+                if milestone_num is not None and milestone_num in self.milestones
+                else None
+            )
+            issue = {
+                "number": num,
+                "title": title.strip(),
+                "body": body,
+                "state": "open",
+                "labels": self._dedupe_labels(labels),
+                "milestone": milestone,
+                "author": "dev-engineer",
+                "created_at": now_iso(),
+                "comments": [],
+            }
+            self.issues[num] = issue
+            self._persist()
+            payload = self.format_issue_payload(issue)
+        self._dispatch("issues", {"action": "opened", "issue": payload})
         return issue
 
     def sim_edit_issue(self, issue_number: int, title: str, body: str) -> dict[str, Any]:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
-        clean_title = title.strip()
-        if clean_title:
-            issue["title"] = clean_title
-        issue["body"] = body
-        self._persist()
-        self._dispatch(
-            "issues", {"action": "edited", "issue": self.format_issue_payload(issue)}
-        )
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
+            clean_title = title.strip()
+            if clean_title:
+                issue["title"] = clean_title
+            issue["body"] = body
+            self._persist()
+            payload = self.format_issue_payload(issue)
+        self._dispatch("issues", {"action": "edited", "issue": payload})
         return issue
 
     def sim_set_issue_state(self, issue_number: int, state: str) -> dict[str, Any]:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
-        normalized = "closed" if state == "closed" else "open"
-        issue["state"] = normalized
-        action = "closed" if normalized == "closed" else "reopened"
-        self._persist()
-        self._dispatch(
-            "issues", {"action": action, "issue": self.format_issue_payload(issue)}
-        )
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
+            normalized = "closed" if state == "closed" else "open"
+            issue["state"] = normalized
+            action = "closed" if normalized == "closed" else "reopened"
+            self._persist()
+            payload = self.format_issue_payload(issue)
+        self._dispatch("issues", {"action": action, "issue": payload})
         return issue
 
     def sim_delete_issue(self, issue_number: int) -> dict[str, Any]:
-        issue = self.issues.pop(issue_number, None)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
-        self._persist()
-        self._dispatch(
-            "issues", {"action": "deleted", "issue": self.format_issue_payload(issue)}
-        )
+        with self._state_lock:
+            issue = self.issues.pop(issue_number, None)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
+            self._persist()
+            payload = self.format_issue_payload(issue)
+        self._dispatch("issues", {"action": "deleted", "issue": payload})
         return issue
 
     def sim_update_sidebar(
@@ -481,45 +519,45 @@ class MockGheStore:
         labels: list[str],
         milestone_num: int | None,
     ) -> dict[str, Any]:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
 
-        old_labels = list(issue["labels"])
-        new_labels = self._dedupe_labels(labels)
-        was_visible = is_issue_portal_visible(old_labels)
-        now_visible = is_issue_portal_visible(new_labels)
-        removed_labels = set(old_labels) - set(new_labels)
-        added_labels = set(new_labels) - set(old_labels)
+            old_labels = list(issue["labels"])
+            new_labels = self._dedupe_labels(labels)
+            was_visible = is_issue_portal_visible(old_labels)
+            now_visible = is_issue_portal_visible(new_labels)
+            removed_labels = set(old_labels) - set(new_labels)
+            added_labels = set(new_labels) - set(old_labels)
 
-        old_ms_num = issue["milestone"]["number"] if issue["milestone"] else None
-        new_ms = (
-            dict(self.milestones[milestone_num])
-            if milestone_num is not None and milestone_num in self.milestones
-            else None
-        )
-        new_ms_num = new_ms["number"] if new_ms else None
+            old_ms_num = issue["milestone"]["number"] if issue["milestone"] else None
+            new_ms = (
+                dict(self.milestones[milestone_num])
+                if milestone_num is not None and milestone_num in self.milestones
+                else None
+            )
+            new_ms_num = new_ms["number"] if new_ms else None
 
-        issue["labels"] = new_labels
-        issue["milestone"] = new_ms
+            issue["labels"] = new_labels
+            issue["milestone"] = new_ms
 
-        if was_visible and not now_visible:
-            action = "unlabeled"
-        elif not was_visible and now_visible:
-            action = "labeled"
-        elif removed_labels and not added_labels:
-            action = "unlabeled"
-        elif added_labels:
-            action = "labeled"
-        elif old_ms_num != new_ms_num:
-            action = "milestoned" if new_ms_num is not None else "demilestoned"
-        else:
-            action = "edited"
+            if was_visible and not now_visible:
+                action = "unlabeled"
+            elif not was_visible and now_visible:
+                action = "labeled"
+            elif removed_labels and not added_labels:
+                action = "unlabeled"
+            elif added_labels:
+                action = "labeled"
+            elif old_ms_num != new_ms_num:
+                action = "milestoned" if new_ms_num is not None else "demilestoned"
+            else:
+                action = "edited"
 
-        self._persist()
-        self._dispatch(
-            "issues", {"action": action, "issue": self.format_issue_payload(issue)}
-        )
+            self._persist()
+            payload = self.format_issue_payload(issue)
+        self._dispatch("issues", {"action": action, "issue": payload})
         return issue
 
     def sim_legacy_update_issue(
@@ -531,41 +569,41 @@ class MockGheStore:
         milestone_num: int | None = None,
         portal_visible: bool = False,
     ) -> dict[str, Any]:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
 
-        was_portal = PORTAL_LABEL in issue["labels"]
-        kept_labels = [
-            lbl
-            for lbl in issue["labels"]
-            if not lbl.startswith("status:") and lbl != PORTAL_LABEL
-        ]
-        if portal_visible:
-            kept_labels.insert(0, PORTAL_LABEL)
-        if status_label:
-            kept_labels.append(status_label)
+            was_portal = PORTAL_LABEL in issue["labels"]
+            kept_labels = [
+                lbl
+                for lbl in issue["labels"]
+                if not lbl.startswith("status:") and lbl != PORTAL_LABEL
+            ]
+            if portal_visible:
+                kept_labels.insert(0, PORTAL_LABEL)
+            if status_label:
+                kept_labels.append(status_label)
 
-        issue["labels"] = self._dedupe_labels(kept_labels)
-        issue["state"] = "closed" if state == "closed" else "open"
+            issue["labels"] = self._dedupe_labels(kept_labels)
+            issue["state"] = "closed" if state == "closed" else "open"
 
-        old_ms_num = issue["milestone"]["number"] if issue["milestone"] else None
-        if milestone_num is not None and milestone_num in self.milestones:
-            issue["milestone"] = dict(self.milestones[milestone_num])
-            action = "milestoned"
-        else:
-            issue["milestone"] = None
-            action = "demilestoned" if old_ms_num is not None else "edited"
+            old_ms_num = issue["milestone"]["number"] if issue["milestone"] else None
+            if milestone_num is not None and milestone_num in self.milestones:
+                issue["milestone"] = dict(self.milestones[milestone_num])
+                action = "milestoned"
+            else:
+                issue["milestone"] = None
+                action = "demilestoned" if old_ms_num is not None else "edited"
 
-        if was_portal and not portal_visible:
-            action = "unlabeled"
-        elif not was_portal and portal_visible:
-            action = "labeled"
+            if was_portal and not portal_visible:
+                action = "unlabeled"
+            elif not was_portal and portal_visible:
+                action = "labeled"
 
-        self._persist()
-        self._dispatch(
-            "issues", {"action": action, "issue": self.format_issue_payload(issue)}
-        )
+            self._persist()
+            payload = self.format_issue_payload(issue)
+        self._dispatch("issues", {"action": action, "issue": payload})
         return issue
 
     def sim_create_comment(
@@ -576,28 +614,27 @@ class MockGheStore:
         attach_sample_image: bool = False,
         self_base_url: str = "http://mock-ghe:8002",
     ) -> dict[str, Any]:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
 
-        full_body = body.strip()
-        if attach_sample_image:
-            img_url = f"{self_base_url.rstrip('/')}/private-assets/dev-diagram.png"
-            full_body = f"{full_body}\n\n![開発チーム添付図]({img_url})"
+            full_body = body.strip()
+            if attach_sample_image:
+                img_url = f"{self_base_url.rstrip('/')}/private-assets/dev-diagram.png"
+                full_body = f"{full_body}\n\n![開発チーム添付図]({img_url})"
 
-        cid = self.next_ids["comment"]
-        self.next_ids["comment"] += 1
-        cmt = {
-            "id": cid,
-            "body": full_body,
-            "author": "dev-engineer (GHEC Developer)",
-            "created_at": now_iso(),
-        }
-        issue["comments"].append(cmt)
-        self._persist()
-        self._dispatch(
-            "issue_comment",
-            {
+            cid = self.next_ids["comment"]
+            self.next_ids["comment"] += 1
+            cmt = {
+                "id": cid,
+                "body": full_body,
+                "author": "dev-engineer (GHEC Developer)",
+                "created_at": now_iso(),
+            }
+            issue["comments"].append(cmt)
+            self._persist()
+            payload = {
                 "action": "created",
                 "issue": self.format_issue_payload(issue),
                 "comment": {
@@ -605,25 +642,24 @@ class MockGheStore:
                     "body": full_body,
                     "created_at": cmt["created_at"],
                 },
-            },
-        )
+            }
+        self._dispatch("issue_comment", payload)
         return cmt
 
     def sim_edit_comment(
         self, issue_number: int, comment_id: int, body: str
     ) -> dict[str, Any]:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
-        target = next((c for c in issue["comments"] if c["id"] == comment_id), None)
-        if target is None:
-            raise KeyError(f"Comment #{comment_id} not found")
-        target["body"] = body.strip()
-        target["updated_at"] = now_iso()
-        self._persist()
-        self._dispatch(
-            "issue_comment",
-            {
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
+            target = next((c for c in issue["comments"] if c["id"] == comment_id), None)
+            if target is None:
+                raise KeyError(f"Comment #{comment_id} not found")
+            target["body"] = body.strip()
+            target["updated_at"] = now_iso()
+            self._persist()
+            payload = {
                 "action": "edited",
                 "issue": self.format_issue_payload(issue),
                 "comment": {
@@ -632,46 +668,47 @@ class MockGheStore:
                     "created_at": target["created_at"],
                     "updated_at": target["updated_at"],
                 },
-            },
-        )
+            }
+        self._dispatch("issue_comment", payload)
         return target
 
     def sim_delete_comment(
         self, issue_number: int, comment_id: int
     ) -> dict[str, Any] | None:
-        issue = self.issues.get(issue_number)
-        if issue is None:
-            raise KeyError(f"Issue #{issue_number} not found")
-        target = next((c for c in issue["comments"] if c["id"] == comment_id), None)
-        if target is None:
-            return None
-        issue["comments"] = [c for c in issue["comments"] if c["id"] != comment_id]
-        self._persist()
-        self._dispatch(
-            "issue_comment",
-            {
+        with self._state_lock:
+            issue = self.issues.get(issue_number)
+            if issue is None:
+                raise KeyError(f"Issue #{issue_number} not found")
+            target = next((c for c in issue["comments"] if c["id"] == comment_id), None)
+            if target is None:
+                return None
+            issue["comments"] = [c for c in issue["comments"] if c["id"] != comment_id]
+            self._persist()
+            payload = {
                 "action": "deleted",
                 "issue": self.format_issue_payload(issue),
                 "comment": {"id": comment_id, "body": target["body"]},
-            },
-        )
+            }
+        self._dispatch("issue_comment", payload)
         return target
 
     def sim_create_milestone(
         self, title: str, due_on: str = "", description: str = ""
     ) -> dict[str, Any]:
-        num = self.next_ids["milestone"]
-        self.next_ids["milestone"] += 1
-        ms = {
-            "number": num,
-            "title": title.strip(),
-            "description": description.strip(),
-            "state": "open",
-            "due_on": _normalize_due_on(due_on),
-        }
-        self.milestones[num] = ms
-        self._persist()
-        self._dispatch("milestone", {"action": "created", "milestone": dict(ms)})
+        with self._state_lock:
+            num = self.next_ids["milestone"]
+            self.next_ids["milestone"] += 1
+            ms = {
+                "number": num,
+                "title": title.strip(),
+                "description": description.strip(),
+                "state": "open",
+                "due_on": _normalize_due_on(due_on),
+            }
+            self.milestones[num] = ms
+            self._persist()
+            payload = dict(ms)
+        self._dispatch("milestone", {"action": "created", "milestone": payload})
         return ms
 
     def _sync_milestone_snapshot(self, ms: dict[str, Any]) -> None:
@@ -687,40 +724,46 @@ class MockGheStore:
         due_on: str = "",
         description: str = "",
     ) -> dict[str, Any]:
-        ms = self.milestones.get(milestone_num)
-        if ms is None:
-            raise KeyError(f"Milestone #{milestone_num} not found")
-        clean_title = title.strip()
-        if clean_title:
-            ms["title"] = clean_title
-        ms["due_on"] = _normalize_due_on(due_on)
-        ms["description"] = description.strip()
-        self._sync_milestone_snapshot(ms)
-        self._persist()
-        self._dispatch("milestone", {"action": "edited", "milestone": dict(ms)})
+        with self._state_lock:
+            ms = self.milestones.get(milestone_num)
+            if ms is None:
+                raise KeyError(f"Milestone #{milestone_num} not found")
+            clean_title = title.strip()
+            if clean_title:
+                ms["title"] = clean_title
+            ms["due_on"] = _normalize_due_on(due_on)
+            ms["description"] = description.strip()
+            self._sync_milestone_snapshot(ms)
+            self._persist()
+            payload = dict(ms)
+        self._dispatch("milestone", {"action": "edited", "milestone": payload})
         return ms
 
     def sim_set_milestone_state(self, milestone_num: int, state: str) -> dict[str, Any]:
-        ms = self.milestones.get(milestone_num)
-        if ms is None:
-            raise KeyError(f"Milestone #{milestone_num} not found")
-        normalized = "closed" if state == "closed" else "open"
-        ms["state"] = normalized
-        action = "closed" if normalized == "closed" else "opened"
-        self._sync_milestone_snapshot(ms)
-        self._persist()
-        self._dispatch("milestone", {"action": action, "milestone": dict(ms)})
+        with self._state_lock:
+            ms = self.milestones.get(milestone_num)
+            if ms is None:
+                raise KeyError(f"Milestone #{milestone_num} not found")
+            normalized = "closed" if state == "closed" else "open"
+            ms["state"] = normalized
+            action = "closed" if normalized == "closed" else "opened"
+            self._sync_milestone_snapshot(ms)
+            self._persist()
+            payload = dict(ms)
+        self._dispatch("milestone", {"action": action, "milestone": payload})
         return ms
 
     def sim_delete_milestone(self, milestone_num: int) -> dict[str, Any]:
-        ms = self.milestones.pop(milestone_num, None)
-        if ms is None:
-            raise KeyError(f"Milestone #{milestone_num} not found")
-        for iss in self.issues.values():
-            if iss["milestone"] and iss["milestone"]["number"] == milestone_num:
-                iss["milestone"] = None
-        self._persist()
-        self._dispatch("milestone", {"action": "deleted", "milestone": dict(ms)})
+        with self._state_lock:
+            ms = self.milestones.pop(milestone_num, None)
+            if ms is None:
+                raise KeyError(f"Milestone #{milestone_num} not found")
+            for iss in self.issues.values():
+                if iss["milestone"] and iss["milestone"]["number"] == milestone_num:
+                    iss["milestone"] = None
+            self._persist()
+            payload = dict(ms)
+        self._dispatch("milestone", {"action": "deleted", "milestone": payload})
         return ms
 
     def filter_issues(
@@ -731,52 +774,54 @@ class MockGheStore:
         milestone: str = "",
         q: str = "",
     ) -> list[dict[str, Any]]:
-        results: list[dict[str, Any]] = []
-        q_lower = q.strip().lower()
-        ms_filter = milestone.strip()
-        label_filter = label.strip()
+        with self._state_lock:
+            results: list[dict[str, Any]] = []
+            q_lower = q.strip().lower()
+            ms_filter = milestone.strip()
+            label_filter = label.strip()
 
-        for num in sorted(self.issues.keys(), reverse=True):
-            iss = self.issues[num]
-            if state in ("open", "closed") and iss["state"] != state:
-                continue
-            if label_filter and label_filter not in iss["labels"]:
-                continue
-            if ms_filter in ("none", "unassigned"):
-                if iss["milestone"] is not None:
+            for num in sorted(self.issues.keys(), reverse=True):
+                iss = self.issues[num]
+                if state in ("open", "closed") and iss["state"] != state:
                     continue
-            elif ms_filter:
-                try:
-                    ms_num = int(ms_filter)
-                except ValueError:
+                if label_filter and label_filter not in iss["labels"]:
                     continue
-                if not iss["milestone"] or iss["milestone"]["number"] != ms_num:
-                    continue
-            if q_lower:
-                haystack = f"#{num} {iss['title']} {iss['body']}".lower()
-                if q_lower not in haystack:
-                    continue
-            results.append(iss)
-        return results
+                if ms_filter in ("none", "unassigned"):
+                    if iss["milestone"] is not None:
+                        continue
+                elif ms_filter:
+                    try:
+                        ms_num = int(ms_filter)
+                    except ValueError:
+                        continue
+                    if not iss["milestone"] or iss["milestone"]["number"] != ms_num:
+                        continue
+                if q_lower:
+                    haystack = f"#{num} {iss['title']} {iss['body']}".lower()
+                    if q_lower not in haystack:
+                        continue
+                results.append(iss)
+            return results
 
     def milestone_stats(self, milestone_num: int) -> dict[str, int]:
-        open_count = 0
-        closed_count = 0
-        portal_visible = 0
-        for iss in self.issues.values():
-            if iss["milestone"] and iss["milestone"]["number"] == milestone_num:
-                if iss["state"] == "closed":
-                    closed_count += 1
-                else:
-                    open_count += 1
-                if is_issue_portal_visible(iss["labels"]):
-                    portal_visible += 1
-        total = open_count + closed_count
-        progress_pct = int(round((closed_count / total) * 100)) if total else 0
-        return {
-            "total": total,
-            "open": open_count,
-            "closed": closed_count,
-            "progress_pct": progress_pct,
-            "portal_visible": portal_visible,
-        }
+        with self._state_lock:
+            open_count = 0
+            closed_count = 0
+            portal_visible = 0
+            for iss in self.issues.values():
+                if iss["milestone"] and iss["milestone"]["number"] == milestone_num:
+                    if iss["state"] == "closed":
+                        closed_count += 1
+                    else:
+                        open_count += 1
+                    if is_issue_portal_visible(iss["labels"]):
+                        portal_visible += 1
+            total = open_count + closed_count
+            progress_pct = int(round((closed_count / total) * 100)) if total else 0
+            return {
+                "total": total,
+                "open": open_count,
+                "closed": closed_count,
+                "progress_pct": progress_pct,
+                "portal_visible": portal_visible,
+            }

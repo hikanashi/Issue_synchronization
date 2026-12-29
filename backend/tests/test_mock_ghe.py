@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -349,6 +351,69 @@ class MockGheTestCase(unittest.TestCase):
             # Next created issue continues numbering without colliding
             iss_next = s2.api_create_issue(title="次Issue", body="", labels=[])
             self.assertEqual(iss_next["number"], iss["number"] + 1)
+
+    def test_corrupt_state_does_not_restore_partially_loaded_issues(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_path = Path(tmpdir) / "mock_ghe_state.json"
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "issues": {
+                            "2": {
+                                "number": 2,
+                                "title": "Must not survive corrupt state",
+                                "body": "",
+                                "state": "open",
+                                "labels": [],
+                                "milestone": None,
+                                "author": "dev-engineer",
+                                "created_at": "2026-01-01T00:00:00+00:00",
+                                "comments": [],
+                            }
+                        },
+                        "next_ids": {"issue": "invalid"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            store = core.MockGheStore(state_file=state_path)
+
+            self.assertEqual(set(store.issues), {1})
+            self.assertEqual(store.next_ids["issue"], 2)
+            created = store.api_create_issue("New issue")
+            self.assertEqual(created["number"], 2)
+            self.assertNotEqual(
+                store.issues[2]["title"], "Must not survive corrupt state"
+            )
+
+    def test_concurrent_simulator_writes_preserve_state_and_dispatch_webhooks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_path = Path(tmpdir) / "mock_ghe_state.json"
+            events: list[tuple[str, dict[str, Any]]] = []
+
+            def dispatch(event_type: str, payload: dict[str, Any]) -> None:
+                events.append((event_type, payload))
+
+            store = core.MockGheStore(
+                state_file=state_path, webhook_dispatcher=dispatch
+            )
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                created = list(
+                    pool.map(
+                        lambda index: store.sim_create_issue(f"Concurrent {index}"),
+                        range(32),
+                    )
+                )
+
+            numbers = {issue["number"] for issue in created}
+            self.assertEqual(len(numbers), 32)
+            self.assertEqual(len(events), 32)
+            self.assertTrue(all(event == "issues" for event, _ in events))
+
+            restored = core.MockGheStore(state_file=state_path)
+            self.assertEqual(len(restored.issues), 33)
+            self.assertEqual(restored.next_ids["issue"], 34)
 
 
 class MockGheAsyncRouteTestCase(unittest.IsolatedAsyncioTestCase):
