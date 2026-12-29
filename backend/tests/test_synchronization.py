@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parent
@@ -333,7 +334,11 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         with self.assertRaises(NotFoundError):
             self.portal.get_request_detail(req_id)
 
-    def test_bidirectional_comments_opt_in_and_private_image_mirroring(self) -> None:
+    @mock.patch(
+        "app.services.portal_service.utc_now_iso",
+        return_value="2026-12-29T00:00:01Z",
+    )
+    def test_bidirectional_comments_opt_in_and_private_image_mirroring(self, _mock_now) -> None:
         """[UT-06] 双方向コメント同期・エコー抑止・Opt-in公開・画像置換・削除同期・非表示中取消.
 
         対象: PortalService.add_customer_comment() / WebhookSyncService.handle_event("issue_comment", ...)
