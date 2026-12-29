@@ -32,7 +32,10 @@ HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 CLOSING_KEYWORD_RE = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)", re.IGNORECASE
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+"
+    r"(?:(?P<repository>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)"
+    r"(?P<issue_number>\d+)\b",
+    re.IGNORECASE,
 )
 
 
@@ -371,9 +374,24 @@ class WebhookSyncService:
         pr = payload.get("pull_request") or {}
         if str(payload.get("action", "")) != "closed" or not pr.get("merged"):
             return {"status": "ignored", "action": "ignored_pull_request_not_merged"}
+        repository = payload.get("repository") or {}
+        default_branch = str(repository.get("default_branch") or "")
+        base = pr.get("base") or {}
+        if not default_branch or str(base.get("ref") or "") != default_branch:
+            return {"status": "ignored", "action": "ignored_pull_request_non_default_branch"}
+
         pr_number = int(pr.get("number") or payload.get("number") or 0)
         body = str(pr.get("body") or "")
-        issue_numbers = {int(m.group(1)) for m in CLOSING_KEYWORD_RE.finditer(body)}
+        target_repo = (
+            self.expected_repo_full_name
+            or str(repository.get("full_name") or "").strip().lower()
+        )
+        issue_numbers = {
+            int(match.group("issue_number"))
+            for match in CLOSING_KEYWORD_RE.finditer(body)
+            if not match.group("repository")
+            or match.group("repository").lower() == target_repo
+        }
         now = utc_now_iso()
         updated: list[str] = []
         for number in sorted(issue_numbers):

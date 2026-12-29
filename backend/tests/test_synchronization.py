@@ -1267,11 +1267,13 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             "pull_request",
             {
                 "action": "closed",
+                "repository": {"default_branch": "main"},
                 "pull_request": {
                     "number": 7,
                     "merged": True,
                     "title": "feat",
                     "body": "Closes #101",
+                    "base": {"ref": "main"},
                 },
             },
         )
@@ -1366,6 +1368,46 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertFalse(d1_reopen["is_closed"])
         self.assertIsNone(d1_reopen["close_reason"])
 
+    def test_explicit_released_status_overrides_not_planned_close_reason(self) -> None:
+        request = self.portal.create_request(
+            title="リリース状態の明示",
+            category_id="feature",
+            answers={
+                "background": "背景",
+                "proposal": "提案",
+                "priority": "中（業務効率化のため改善したい）",
+            },
+            attachment_ids=[],
+            user_email="d@customer.co.jp",
+            user_name="D",
+            user_sub="sub-d",
+        )
+
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "closed",
+                "issue": {
+                    "number": 101,
+                    "title": request["title"],
+                    "state": "closed",
+                    "state_reason": "not_planned",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:feature"},
+                        {"name": "status:released"},
+                    ],
+                },
+            },
+        )
+
+        detail = self.portal.get_request_detail(request["request_id"])
+        self.assertEqual(detail["status"], "released")
+        self.assertEqual(
+            [item["request_id"] for item in self.portal.list_requests(status="released")],
+            [request["request_id"]],
+        )
+
     def test_release_requires_merged_pr_and_later_status_wins(self) -> None:
         """[UT-14] リリース済は紐づく PR マージ時のみ・複数 status ラベルは後方定義を優先.
 
@@ -1415,13 +1457,31 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         # 未マージ PR は無視
         res = self.webhook.handle_event(
             "pull_request",
-            {"action": "closed", "pull_request": {"number": 9, "merged": False, "body": f"Fixes #{num}"}},
+            {
+                "action": "closed",
+                "repository": {"default_branch": "main"},
+                "pull_request": {
+                    "number": 9,
+                    "merged": False,
+                    "body": f"Fixes #{num}",
+                    "base": {"ref": "main"},
+                },
+            },
         )
         self.assertEqual(res["action"], "ignored_pull_request_not_merged")
         # PR マージ（Issue はまだオープン）→ 後から Issue クローズ
         self.webhook.handle_event(
             "pull_request",
-            {"action": "closed", "pull_request": {"number": 9, "merged": True, "body": f"Fixes #{num}"}},
+            {
+                "action": "closed",
+                "repository": {"default_branch": "main"},
+                "pull_request": {
+                    "number": 9,
+                    "merged": True,
+                    "body": f"Fixes #{num}",
+                    "base": {"ref": "main"},
+                },
+            },
         )
         self.webhook.handle_event(
             "issues",
@@ -1557,10 +1617,12 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         }
         pull_request_event = {
             "action": "closed",
+            "repository": {"default_branch": "main"},
             "pull_request": {
                 "number": 17,
                 "merged": True,
                 "body": f"Fixes #{issue_number}",
+                "base": {"ref": "main"},
             },
         }
 
@@ -1606,7 +1668,9 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                     "merged": True,
                     "title": "Fixes #204",
                     "body": "",
+                    "base": {"ref": "main"},
                 },
+                "repository": {"default_branch": "main"},
             },
         )
 
@@ -1614,6 +1678,75 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertIsNotNone(saved)
         self.assertIsNone(saved.merged_pr_number)
         self.assertEqual(saved.status, "in_progress")
+
+    def test_pull_request_closing_references_require_same_repo_and_default_branch(self) -> None:
+        for issue_number in (204, 205):
+            self.repo.save_request(
+                CustomerRequestRecord(
+                    request_id=f"req_{issue_number}",
+                    title=f"Request {issue_number}",
+                    category_id="feature",
+                    status="in_progress",
+                    github_issue_number=issue_number,
+                    github_state="open",
+                    form_answers={},
+                    customer_markdown="",
+                    created_by_email="",
+                    created_by_name="",
+                    source="github",
+                )
+            )
+        webhook = WebhookSyncService(
+            portal_config=self.config,
+            repository=self.repo,
+            github_client=self.github,
+            attachment_storage=self.attachments,
+            expected_repo_full_name="acme/product",
+        )
+
+        webhook.handle_event(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {
+                    "full_name": "acme/product",
+                    "default_branch": "main",
+                },
+                "pull_request": {
+                    "number": 19,
+                    "merged": True,
+                    "body": "Fixes acme/product#204 and Fixes other/project#205",
+                    "base": {"ref": "main"},
+                },
+            },
+        )
+        non_default_branch_result = webhook.handle_event(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {
+                    "full_name": "acme/product",
+                    "default_branch": "main",
+                },
+                "pull_request": {
+                    "number": 20,
+                    "merged": True,
+                    "body": "Fixes #205",
+                    "base": {"ref": "feature"},
+                },
+            },
+        )
+
+        same_repo = self.repo.get_request("req_204")
+        other_repo = self.repo.get_request("req_205")
+        self.assertIsNotNone(same_repo)
+        self.assertIsNotNone(other_repo)
+        self.assertEqual(same_repo.merged_pr_number, 19)
+        self.assertIsNone(other_repo.merged_pr_number)
+        self.assertEqual(
+            non_default_branch_result["action"],
+            "ignored_pull_request_non_default_branch",
+        )
 
 
 if __name__ == "__main__":

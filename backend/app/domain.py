@@ -74,11 +74,11 @@ class CustomerRequestRecord:
     @property
     def effective_status(self) -> str:
         if self.github_state == "closed" or self.status == "closed":
+            if self.status == "released" or self.merged_pr_number is not None:
+                return "released"
             reason = (self.github_state_reason or "").strip().lower()
             if self.status == "not_planned" or reason in ("not_planned", "duplicate"):
                 return "not_planned"
-            if self.status == "released" or self.merged_pr_number is not None:
-                return "released"
             return "not_planned"
         return self.status
 
