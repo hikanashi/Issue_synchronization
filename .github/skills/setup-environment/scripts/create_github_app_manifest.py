@@ -130,8 +130,12 @@ def main() -> int:
         "hook_attributes": {"url": args.webhook_url, "active": False},
         "redirect_url": redirect_url,
         "public": False,
-        "default_permissions": {"issues": "write", "metadata": "read"},
-        "default_events": ["issues", "issue_comment", "milestone"],
+        "default_permissions": {
+            "issues": "write",
+            "pull_requests": "read",
+            "metadata": "read",
+        },
+        "default_events": ["issues", "issue_comment", "milestone", "pull_request"],
     }
     state = secrets.token_hex(16)
     done = False
@@ -149,8 +153,10 @@ def main() -> int:
                     f"<title>GitHub App 作成: {html.escape(args.app_name)}</title>"
                     "<div style='font-family:sans-serif;max-width:600px;margin:48px auto;line-height:1.6'>"
                     f"<h2>GitHub App「{html.escape(args.app_name)}」を作成</h2>"
-                    "<p>権限: <code>Issues: Read and write</code>, <code>Metadata: Read-only</code><br>"
-                    "イベント: <code>issues</code>, <code>issue_comment</code>, <code>milestone</code></p>"
+                    "<p>権限: <code>Issues: Read and write</code>, "
+                    "<code>Pull requests: Read-only</code>, <code>Metadata: Read-only</code><br>"
+                    "イベント: <code>issues</code>, <code>issue_comment</code>, "
+                    "<code>milestone</code>, <code>pull_request</code></p>"
                     f"<form method='post' action='{html.escape(action_url, quote=True)}'>"
                     f"<input type='hidden' name='manifest' value='{html.escape(json.dumps(manifest), quote=True)}'/>"
                     f"<input type='hidden' name='state' value='{html.escape(state, quote=True)}'/>"

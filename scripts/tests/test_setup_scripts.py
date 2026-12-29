@@ -148,13 +148,17 @@ class SetupScriptsTestCase(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
 
     def test_verify_only_rejects_missing_events_and_installation_permissions(self) -> None:
-        def verify(events: list[str], install_permissions: dict[str, str]) -> int:
+        def verify(
+            events: list[str],
+            app_permissions: dict[str, str],
+            install_permissions: dict[str, str],
+        ) -> int:
             def api_request(_base, method, path, _token, _payload=None):
                 if method == "GET" and path == "/app":
                     return 200, {
                         "name": "portal",
                         "id": 123,
-                        "permissions": {"issues": "write"},
+                        "permissions": app_permissions,
                         "events": events,
                     }
                 if method == "GET" and path == "/repos/org/repo/installation":
@@ -186,15 +190,43 @@ class SetupScriptsTestCase(unittest.TestCase):
                 )
 
         self.assertEqual(
-            verify(["issues", "issue_comment"], {"issues": "write"}),
+            verify(
+                ["issues", "issue_comment", "milestone"],
+                {"issues": "write", "pull_requests": "read"},
+                {"issues": "write", "pull_requests": "read"},
+            ),
             1,
         )
         self.assertEqual(
-            verify(["issues", "issue_comment", "milestone"], {"issues": "read"}),
+            verify(
+                ["issues", "issue_comment", "milestone", "pull_request"],
+                {"issues": "write", "pull_requests": "read"},
+                {"issues": "read", "pull_requests": "read"},
+            ),
             1,
         )
         self.assertEqual(
-            verify(["issues", "issue_comment", "milestone"], {"issues": "write"}),
+            verify(
+                ["issues", "issue_comment", "milestone", "pull_request"],
+                {"issues": "write", "pull_requests": "read"},
+                {"issues": "write"},
+            ),
+            1,
+        )
+        self.assertEqual(
+            verify(
+                ["issues", "issue_comment", "milestone", "pull_request"],
+                {"issues": "write"},
+                {"issues": "write", "pull_requests": "read"},
+            ),
+            1,
+        )
+        self.assertEqual(
+            verify(
+                ["issues", "issue_comment", "milestone", "pull_request"],
+                {"issues": "write", "pull_requests": "read"},
+                {"issues": "write", "pull_requests": "read"},
+            ),
             0,
         )
 

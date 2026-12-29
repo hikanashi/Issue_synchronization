@@ -1618,9 +1618,24 @@ def render_issue_detail_page(
     has_portal_lbl = core.PORTAL_LABEL in cur_labels
     has_cat_lbl = any(c in cur_labels for c in core.CATEGORY_LABELS)
 
-    state_toggle_label = "Close issue" if is_open else "Reopen issue"
-    state_toggle_next = "closed" if is_open else "open"
-    state_toggle_icon = ICON_ISSUE_CLOSED if is_open else ICON_ISSUE_OPEN
+    state_buttons_html = (
+        f'<button type="submit" form="close-completed-form" class="btn">{ICON_ISSUE_CLOSED} Close as completed</button>'
+        f'<button type="submit" form="close-not-planned-form" class="btn">⊘ Close as not planned</button>'
+        if is_open
+        else f'<button type="submit" form="reopen-state-form" class="btn">{ICON_ISSUE_OPEN} Reopen issue</button>'
+    )
+    state_forms_html = (
+        f'<form id="close-completed-form" method="post" action="/sim/issues/{issue_number}/state" style="display:none">'
+        f'<input type="hidden" name="state" value="closed"/>'
+        f'<input type="hidden" name="state_reason" value="completed"/></form>'
+        f'<form id="close-not-planned-form" method="post" action="/sim/issues/{issue_number}/state" style="display:none">'
+        f'<input type="hidden" name="state" value="closed"/>'
+        f'<input type="hidden" name="state_reason" value="not_planned"/></form>'
+        if is_open
+        else f'<form id="reopen-state-form" method="post" action="/sim/issues/{issue_number}/state" style="display:none">'
+        f'<input type="hidden" name="state" value="open"/>'
+        f'<input type="hidden" name="state_reason" value="reopened"/></form>'
+    )
 
     body = f"""
     <div class="detail-header">
@@ -1702,16 +1717,14 @@ def render_issue_detail_page(
                     サンプル非公開画像を添付
                     <img src="/sim/assets/dev-diagram.png" alt="sample" style="height:20px;border:1px solid var(--border-default);border-radius:3px"/>
                   </label>
-                  <div style="display:flex;gap:8px;align-items:center">
-                    <button type="submit" form="toggle-state-form" class="btn">{state_toggle_icon} {state_toggle_label}</button>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    {state_buttons_html}
                     <button type="submit" class="btn btn-primary">Comment</button>
                   </div>
                 </div>
               </div>
             </form>
-            <form id="toggle-state-form" method="post" action="/sim/issues/{issue_number}/state" style="display:none">
-              <input type="hidden" name="state" value="{state_toggle_next}"/>
-            </form>
+            {state_forms_html}
           </div>
         </div>
       </div>

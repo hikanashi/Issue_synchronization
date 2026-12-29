@@ -23,6 +23,7 @@ STATUS_LABELS: tuple[str, ...] = (
     "status:planned",
     "status:in-progress",
     "status:released",
+    "status:not-planned",
 )
 
 LABELS_CATALOG: dict[str, dict[str, str]] = {
@@ -88,7 +89,15 @@ LABELS_CATALOG: dict[str, dict[str, str]] = {
         "fg": "#116329",
         "border": "#4ac26b66",
         "dot": "#1f883d",
-        "description": "進行ステータス：リリース済",
+        "description": "進行ステータス：完了（リリース済）",
+    },
+    "status:not-planned": {
+        "name": "status:not-planned",
+        "bg": "#eff1f3",
+        "fg": "#57606a",
+        "border": "#d0d7de",
+        "dot": "#656d76",
+        "description": "進行ステータス：完了（対応見送り）",
     },
     "internal": {
         "name": "internal",
@@ -371,6 +380,7 @@ class MockGheStore:
                 "title": issue["title"],
                 "body": issue["body"],
                 "state": issue["state"],
+                "state_reason": issue.get("state_reason"),
                 "labels": [{"name": name} for name in issue["labels"]],
                 "milestone": dict(issue["milestone"]) if issue["milestone"] else None,
                 "created_at": issue["created_at"],
@@ -490,14 +500,29 @@ class MockGheStore:
         self._dispatch("issues", {"action": "edited", "issue": payload})
         return issue
 
-    def sim_set_issue_state(self, issue_number: int, state: str) -> dict[str, Any]:
+    def sim_set_issue_state(
+        self,
+        issue_number: int,
+        state: str,
+        state_reason: str | None = None,
+    ) -> dict[str, Any]:
         with self._state_lock:
             issue = self.issues.get(issue_number)
             if issue is None:
                 raise KeyError(f"Issue #{issue_number} not found")
             normalized = "closed" if state == "closed" else "open"
             issue["state"] = normalized
-            action = "closed" if normalized == "closed" else "reopened"
+            if normalized == "closed":
+                reason = (state_reason or "completed").strip().lower()
+                issue["state_reason"] = (
+                    "not_planned"
+                    if reason in ("not_planned", "duplicate")
+                    else "completed"
+                )
+                action = "closed"
+            else:
+                issue["state_reason"] = "reopened"
+                action = "reopened"
             self._persist()
             payload = self.format_issue_payload(issue)
         self._dispatch("issues", {"action": action, "issue": payload})

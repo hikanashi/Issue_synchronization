@@ -40,6 +40,9 @@ export interface RequestSummary {
   category_name: string;
   status: string;
   status_label: string;
+  github_state?: "open" | "closed";
+  is_closed?: boolean;
+  close_reason?: "completed" | "not_planned" | null;
   milestone_id: number | null;
   milestone_title: string | null;
   milestone_due_on: string | null;

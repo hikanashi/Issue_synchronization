@@ -311,6 +311,41 @@ function RequestListContent() {
           </button>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold text-slate-500 mr-1">
+            対応状況:
+          </span>
+          {[
+            { value: "", label: "すべて" },
+            { value: "active", label: "対応中（未完了）" },
+            { value: "released", label: "✓ 完了（対応・リリース済）" },
+            { value: "not_planned", label: "⊘ 完了（リリースなし）" },
+            { value: "closed_all", label: "完了すべて" },
+          ].map((opt) => {
+            const active = selectedStatus === opt.value;
+            let activeCls = "bg-slate-800 text-white border-slate-800";
+            if (opt.value === "released") {
+              activeCls = "bg-emerald-700 text-white border-emerald-700";
+            } else if (opt.value === "not_planned") {
+              activeCls = "bg-slate-600 text-white border-slate-600";
+            }
+            return (
+              <button
+                key={opt.value || "all"}
+                type="button"
+                onClick={() => setSelectedStatus(opt.value)}
+                className={`px-2.5 py-1 rounded-full text-xs font-medium border transition ${
+                  active
+                    ? activeCls
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <input
             type="search"
@@ -340,12 +375,14 @@ function RequestListContent() {
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
           >
             <option value="">ステータス：すべて</option>
+            <option value="active">対応中（未完了すべて）</option>
             <option value="open">受付済</option>
             <option value="in_review">検討中</option>
             <option value="planned">対応予定</option>
             <option value="in_progress">開発中</option>
-            <option value="released">リリース済</option>
-            <option value="closed">完了</option>
+            <option value="closed_all">完了すべて（リリース済＋リリースなし）</option>
+            <option value="released">完了（対応・リリース済）</option>
+            <option value="not_planned">完了（リリースなし）</option>
           </select>
 
           <select
@@ -414,48 +451,56 @@ function RequestListContent() {
               )}
 
               <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
-                {group.items.map((req) => (
-                  <Link
-                    key={req.request_id}
-                    href={`/requests?id=${encodeURIComponent(req.request_id)}`}
-                    className="block p-4 hover:bg-slate-50 transition"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <StatusBadge
-                          status={req.status}
-                          label={req.status_label}
-                        />
-                        <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                          {req.category_name}
-                        </span>
-                        {req.milestone_title && (
-                          <span className="text-xs px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
-                            🎯 {req.milestone_title}
-                            {req.milestone_due_on
-                              ? ` (${req.milestone_due_on})`
-                              : ""}
+                {group.items.map((req) => {
+                  const rowAccent =
+                    req.status === "released"
+                      ? "border-l-4 border-l-emerald-500 bg-emerald-50/20"
+                      : req.status === "not_planned"
+                        ? "border-l-4 border-l-slate-400 bg-slate-50/70"
+                        : "";
+                  return (
+                    <Link
+                      key={req.request_id}
+                      href={`/requests?id=${encodeURIComponent(req.request_id)}`}
+                      className={`block p-4 hover:bg-slate-50 transition ${rowAccent}`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <StatusBadge
+                            status={req.status}
+                            label={req.status_label}
+                          />
+                          <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                            {req.category_name}
                           </span>
+                          {req.milestone_title && (
+                            <span className="text-xs px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                              🎯 {req.milestone_title}
+                              {req.milestone_due_on
+                                ? ` (${req.milestone_due_on})`
+                                : ""}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-xs text-slate-400">
+                          更新: {req.updated_at.slice(0, 10)}
+                        </span>
+                      </div>
+
+                      <h4 className="text-sm font-semibold text-slate-900 mt-2">
+                        {req.title}
+                      </h4>
+
+                      <div className="flex items-center gap-4 mt-2 text-xs text-slate-500">
+                        <span>登録者: {req.created_by_name}</span>
+                        <span>💬 コメント {req.comment_count}件</span>
+                        {req.attachment_count > 0 && (
+                          <span>📎 添付 {req.attachment_count}件</span>
                         )}
                       </div>
-                      <span className="text-xs text-slate-400">
-                        更新: {req.updated_at.slice(0, 10)}
-                      </span>
-                    </div>
-
-                    <h4 className="text-sm font-semibold text-slate-900 mt-2">
-                      {req.title}
-                    </h4>
-
-                    <div className="flex items-center gap-4 mt-2 text-xs text-slate-500">
-                      <span>登録者: {req.created_by_name}</span>
-                      <span>💬 コメント {req.comment_count}件</span>
-                      {req.attachment_count > 0 && (
-                        <span>📎 添付 {req.attachment_count}件</span>
-                      )}
-                    </div>
-                  </Link>
-                ))}
+                    </Link>
+                  );
+                })}
               </div>
             </div>
           ))}

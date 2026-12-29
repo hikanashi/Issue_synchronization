@@ -13,6 +13,31 @@ from app.domain import (
 )
 
 
+def _matches_status_filter(
+    rec: CustomerRequestRecord, status_filter: str | None
+) -> bool:
+    if not status_filter:
+        return True
+    reason = (rec.github_state_reason or "").strip().lower()
+    is_not_planned = rec.status == "not_planned" or (
+        rec.status == "closed" and reason in ("not_planned", "duplicate")
+    )
+    is_released = rec.status == "released" or (
+        rec.status == "closed" and not is_not_planned
+    )
+    is_closed = rec.github_state == "closed" or is_released or is_not_planned
+
+    if status_filter == "active":
+        return not is_closed
+    if status_filter in ("closed_all", "closed"):
+        return is_closed
+    if status_filter in ("released", "completed"):
+        return is_released
+    if status_filter == "not_planned":
+        return is_not_planned
+    return rec.status == status_filter and not is_closed
+
+
 class PortalRepository(Protocol):
     def save_request(self, record: CustomerRequestRecord) -> None: ...
 
@@ -162,7 +187,7 @@ class InMemoryRepository:
                 continue
             if milestone_id is not None and rec.milestone_id != milestone_id:
                 continue
-            if status and rec.status != status:
+            if status and not _matches_status_filter(rec, status):
                 continue
             if q_lower and (
                 q_lower not in rec.title.lower()
@@ -445,7 +470,7 @@ class DynamoDBRepository:
                 continue
             if milestone_id is not None and rec.milestone_id != milestone_id:
                 continue
-            if status and rec.status != status:
+            if status and not _matches_status_filter(rec, status):
                 continue
             if q_lower and (
                 q_lower not in rec.title.lower()

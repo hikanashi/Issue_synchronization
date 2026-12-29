@@ -209,6 +209,24 @@ function RequestDetailContent() {
 
         <h1 className="text-xl font-bold text-slate-900">{detail.title}</h1>
 
+        {(detail.is_closed ||
+          detail.status === "released" ||
+          detail.status === "not_planned") && (
+          <div
+            className={`rounded-lg border px-4 py-2.5 text-xs font-medium ${
+              detail.status === "not_planned" ||
+              detail.close_reason === "not_planned"
+                ? "bg-slate-100 border-slate-300 text-slate-700"
+                : "bg-emerald-50 border-emerald-200 text-emerald-800"
+            }`}
+          >
+            {detail.status === "not_planned" ||
+            detail.close_reason === "not_planned"
+              ? "⊘ この要望は「リリースなし」としてクローズ（完了）されました。"
+              : "✓ この要望は対応・リリース完了としてクローズされました。"}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 pb-3 border-b border-slate-100">
           <span>登録者: {detail.created_by_name}</span>
           <span>登録日時: {detail.created_at.slice(0, 16).replace("T", " ")}</span>

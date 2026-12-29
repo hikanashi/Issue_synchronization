@@ -343,13 +343,31 @@ class PortalService:
 
     def _serialize_request_summary(self, rec: CustomerRequestRecord) -> dict[str, Any]:
         cat = self.config.get_category(rec.category_id)
+        reason = (rec.github_state_reason or "").strip().lower()
+        effective_status = rec.status
+        if effective_status == "closed":
+            effective_status = (
+                "not_planned" if reason in ("not_planned", "duplicate") else "released"
+            )
+        is_closed = rec.github_state == "closed" or effective_status in (
+            "released",
+            "not_planned",
+        )
+        close_reason: str | None = None
+        if is_closed:
+            close_reason = (
+                "not_planned" if effective_status == "not_planned" else "completed"
+            )
         return {
             "request_id": rec.request_id,
             "title": rec.title,
             "category_id": rec.category_id,
             "category_name": cat.name if cat else rec.category_id,
-            "status": rec.status,
-            "status_label": self._status_display_label(rec.status),
+            "status": effective_status,
+            "status_label": self._status_display_label(effective_status),
+            "github_state": rec.github_state,
+            "is_closed": is_closed,
+            "close_reason": close_reason,
             "milestone_id": rec.milestone_id,
             "milestone_title": rec.milestone_title,
             "milestone_due_on": rec.milestone_due_on,
@@ -366,7 +384,9 @@ class PortalService:
                 return mapping.label
         defaults = {
             "open": "受付済",
-            "closed": "完了",
+            "released": "完了（リリース済）",
+            "not_planned": "完了（対応見送り）",
+            "closed": "完了（リリース済）",
         }
         return defaults.get(status_id, status_id)
 

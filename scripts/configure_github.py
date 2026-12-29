@@ -28,7 +28,7 @@ from app.config import load_portal_config  # noqa: E402
 
 CATEGORY_COLORS = ["1F883D", "CF222E", "8250DF", "0E8A16", "5319E7"]
 STATUS_COLORS = ["BF8700", "0550AE", "BC4C00", "116329", "6E7781"]
-REQUIRED_EVENTS = ("issues", "issue_comment", "milestone")
+REQUIRED_EVENTS = ("issues", "issue_comment", "milestone", "pull_request")
 
 
 def b64url(data: bytes) -> str:
@@ -231,6 +231,16 @@ def _verify_only(
         )
         failed = True
 
+    if permissions.get("pull_requests") == "read":
+        print("[OK] GitHub App 権限: pull_requests = read")
+    else:
+        print(
+            "[NG] GitHub App の Repository permissions で Pull requests を 'Read-only' にしてください "
+            f"(現在: {permissions.get('pull_requests')})",
+            file=sys.stderr,
+        )
+        failed = True
+
     events = set(app_info.get("events") or [])
     missing_events = [e for e in REQUIRED_EVENTS if e not in events]
     if not missing_events:
@@ -278,6 +288,15 @@ def _verify_only(
     else:
         print(
             "[NG] Installation に issues: write が付与されていません。"
+            "GitHub App の権限変更を対象リポジトリへ適用してください。",
+            file=sys.stderr,
+        )
+        failed = True
+    if installation_permissions.get("pull_requests") == "read":
+        print("[OK] Installation 権限: pull_requests = read")
+    else:
+        print(
+            "[NG] Installation に pull_requests: read が付与されていません。"
             "GitHub App の権限変更を対象リポジトリへ適用してください。",
             file=sys.stderr,
         )
