@@ -164,18 +164,27 @@ aws configure sso --use-device-code --no-browser
    ```
    `[NG]` がある場合は原因と修正案をユーザーと確認し、すべてクリアになるまで解消する。
 
-### B-6. `terraform init` / `plan` 確認と承認後の `terraform apply`
-1. 以下を実行し、出力された作成・変更リソース概要と**既存リソースの削除・破壊が 0 件であること**をユーザーに報告する:
+### B-6. State 用 S3 バケットと `backend.hcl` の準備（Terraform 管理外）
+1. B-2 で確認した `AWS_PROFILE` を使用する。`infrastructure/backend.hcl` があれば `bucket`・`key`・`region` のみを提示し、上書きしない。なければバケット名と環境別の State キーをユーザーに確認する。東京リージョン以外の場合は中断する。
+2. リポジトリ直下で `./scripts/setup_state_bucket.sh "<バケット名>"` を実行する。既存バケットは変更しない。権限不足、設定不備、通信障害などの場合は中断し、原因を報告する。
+3. アカウント・バケット名・リージョン・キーと作成対象を提示し、**明示的な承認後にのみ**同じコマンドに以下の引数を順に追加して一度実行する。両方とも既存なら再実行不要。
+   - `backend.hcl` がない場合のみ `--key "<State キー>"` を指定し、バケット検証後にファイルを生成する。
+   - **`[未作成]`（終了コード 2）の場合のみ**、既存環境の指定ミスでないことを確認し、保護設定と保存・リクエスト料金を説明して `--create` を末尾に追加する。例: `./scripts/setup_state_bucket.sh "<バケット名>" --key "issue-synchronization/prod/terraform.tfstate" --create`。新規作成時はバージョニング有効化から 15 分待つ。
+4. 失敗時は削除や再作成をせず中断する。`[OK]` かつ `backend.hcl` の保存先が対象環境と一致する場合のみ B-7 に進む。SSE-KMS の場合はキー ARN と権限も確認する。
+
+### B-7. `terraform init` / `plan` 確認と承認後の `terraform apply`
+1. `infrastructure/terraform.tfstate` が存在し、S3 への移行が未完了または不明な場合は、**`init` の前に処理を中断**し、[セットアップ手順](../../../docs/setup.md) 2.3 の「既存のローカル State を移行する場合」を案内する。自動で移行しない。
+2. 新規環境または既存の S3 State を利用する場合は、以下を実行する。`plan` の作成・変更リソース概要と**既存リソースの削除・破壊が 0 件であること**をユーザーに報告する:
    ```bash
-   terraform -chdir=infrastructure init
+   terraform -chdir=infrastructure init -backend-config=backend.hcl
    terraform -chdir=infrastructure plan
    ```
-2. **ユーザーの明示的な承認を得てから**適用する:
+3. **ユーザーの明示的な承認を得てから**適用する:
    ```bash
    terraform -chdir=infrastructure apply
    ```
    （非対話実行する場合は承認後に `-auto-approve` を付与してよい。）
-3. 適用後、`terraform -chdir=infrastructure output` から以下を提示し、ログイン・要望登録・GHEC 同期の疎通確認を案内する:
+4. 適用後、`terraform -chdir=infrastructure output` から以下を提示し、ログイン・要望登録・GHEC 同期の疎通確認を案内する:
    - `portal_url`（顧客ポータル URL）
    - `cognito_hosted_ui_domain`（自動解決された Hosted UI URL）
    - `github_webhook_url`（自動設定済みの Webhook URL）
@@ -274,7 +283,7 @@ python3 .github/skills/setup-environment/scripts/manage_tfvars.py --dry-run \
 | **AWS** | F-5 | 既存 Cognito User Pool の選択と Hosted UI ドメイン確認 | B-3 |
 | **AWS** | F-6 | AWS 関連の `tfvars` 設定（`existing_cognito_user_pool_id`・ドメイン関連・`allowed_cidrs` ほか） | トラック T（T-1〜T-3） |
 | 検証 | F-7 | 事前チェック | `./scripts/preflight_check.sh`（`[NG]` を全解消） |
-| デプロイ | F-8 | `terraform init` / `plan` の確認 → 承認後 `apply` | B-6 |
+| デプロイ | F-8 | State 用 S3 の確認・準備 → `terraform init` / `plan` の確認 → 承認後 `apply` | B-6〜B-7 |
 | 完了 | F-9 | 完了確認 | 下記 |
 
 ### 進め方の注意

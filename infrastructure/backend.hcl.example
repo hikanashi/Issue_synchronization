@@ -1,0 +1,3 @@
+bucket = "your-terraform-state-bucket"
+key    = "issue-synchronization/prod/terraform.tfstate"
+region = "ap-northeast-1"
