@@ -261,6 +261,13 @@ python3 .github/skills/setup-environment/scripts/manage_tfvars.py --init
 
 #### 保存先の準備
 
+DynamoDB の GSI には `key_schema` を使用します。GSI 削除処理の修正を含む AWS Provider 6.37.0 以上が必要です。古いバージョンがロックされている場合は、State の移行とは別に、バックエンドの初期化済み環境でリポジトリ直下から次のコマンドを実行し、既存テーブルと GSI に変更がないことを確認してください。
+
+```bash
+terraform -chdir=infrastructure init -upgrade
+terraform -chdir=infrastructure plan
+```
+
 古いツールイメージは再ビルドしてください。State 用バケットは `terraform init` より先に AWS CLI で用意します。Terraform 管理外のため、作成に State は不要で、`terraform destroy` でも削除されません。AWS SSO ログイン後、対象の `AWS_PROFILE` を指定したシェルでリポジトリ直下から実行します。
 
 ```bash

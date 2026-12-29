@@ -17,8 +17,12 @@ resource "aws_dynamodb_table" "requests" {
 
   global_secondary_index {
     name            = "github_issue_number-index"
-    hash_key        = "github_issue_number"
     projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "github_issue_number"
+      key_type       = "HASH"
+    }
   }
 
   point_in_time_recovery {
@@ -58,8 +62,12 @@ resource "aws_dynamodb_table" "comments" {
 
   global_secondary_index {
     name            = "github_comment_id-index"
-    hash_key        = "github_comment_id"
     projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "github_comment_id"
+      key_type       = "HASH"
+    }
   }
 
   point_in_time_recovery {
