@@ -56,7 +56,7 @@ echo
 echo "[1/5] 前提 CLI ツール確認"
 if [[ -x "${ROOT_DIR}/scripts/check_tools.sh" ]]; then
   if ! "${ROOT_DIR}/scripts/check_tools.sh" --without-gh; then
-    echo "[NG] 未導入または旧版の CLI ツールがあります。./scripts/install_tools.sh で導入してください。"
+    echo "[NG] 未導入または旧版の CLI ツールがあります。ホスト上で ./scripts/install_tools.sh を実行してツールイメージを再ビルドしてください。"
     failed=1
   fi
 else

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -43,6 +44,238 @@ PRUNE_FRONTEND_ASSETS = load_module(
 
 
 class SetupScriptsTestCase(unittest.TestCase):
+    def test_node_version_check_enforces_supported_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            node = Path(temp_dir) / "node"
+            for version, expected in (
+                ("20.19.0", "OLD"),
+                ("21.0.0", "OLD"),
+                ("22.13.0", "OLD"),
+                ("22.17.9", "OLD"),
+                ("22.18.0", "OK"),
+                ("23.0.0", "OLD"),
+                ("24.0.0", "OK"),
+            ):
+                with self.subTest(version=version):
+                    node.write_text(f"#!/bin/sh\nprintf 'v{version}\\n'\n", encoding="utf-8")
+                    node.chmod(0o755)
+                    result = subprocess.run(
+                        ["bash", str(ROOT / "scripts/check_tools.sh"), "--without-gh"],
+                        env={
+                            **os.environ,
+                            "ISSUE_SYNC_TOOLING": "1",
+                            "PATH": f"{temp_dir}:{os.environ['PATH']}",
+                        },
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertRegex(result.stdout, rf"(?m)^{expected}\s+node\s+:")
+
+    def test_host_check_requires_only_working_docker(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            docker = Path(temp_dir) / "docker"
+            env = {"PATH": temp_dir}
+            result = subprocess.run(
+                ["/bin/bash", str(ROOT / "scripts/check_tools.sh")],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("docker compose", result.stderr)
+
+            docker.write_text(
+                '#!/bin/sh\n'
+                'case "$*" in "compose version") echo "Docker Compose v2";; '
+                '"info") [ "$DAEMON_READY" = yes ];; *) exit 1;; esac\n',
+                encoding="utf-8",
+            )
+            docker.chmod(0o755)
+            node = Path(temp_dir) / "node"
+            node.write_text('#!/bin/sh\nprintf "v23.9.0\\n"\n', encoding="utf-8")
+            node.chmod(0o755)
+            result = subprocess.run(
+                ["/bin/bash", str(ROOT / "scripts/check_tools.sh")],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("docker daemon", result.stderr)
+
+            result = subprocess.run(
+                ["/bin/bash", str(ROOT / "scripts/check_tools.sh"), "--with-docker"],
+                env={**env, "DAEMON_READY": "yes"}, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_installer_builds_container_without_installing_host_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            docker = root / "docker"
+            log = root / "docker.log"
+            docker.write_text(
+                '#!/bin/sh\ncase "$*" in\n'
+                '  "compose version") echo "Docker Compose v2";;\n'
+                '  "info") :;;\n'
+                '  "compose -f "*) printf "%s\\n" "$*" >> "$TEST_LOG";;\n'
+                '  *) exit 1;;\nesac\n',
+                encoding="utf-8",
+            )
+            docker.chmod(0o755)
+            env = {
+                **os.environ,
+                "ISSUE_SYNC_TOOLING": "",
+                "PATH": f"{root}:/usr/bin:/bin",
+                "TEST_LOG": str(log),
+            }
+            result = subprocess.run(
+                ["/bin/bash", str(ROOT / "scripts/install_tools.sh"), "--check"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(log.exists())
+            result = subprocess.run(
+                ["/bin/bash", str(ROOT / "scripts/install_tools.sh")],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(log.read_text(encoding="utf-8").endswith(" build tools\n"))
+            result = subprocess.run(
+                ["/bin/bash", str(ROOT / "scripts/install_tools.sh"), "--force", "--without-gh"],
+                env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("build --no-cache tools", log.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.environ.get("ISSUE_SYNC_TOOLING") == "1", "requires the tools image")
+    def test_aws_cli_interactive_output_does_not_require_a_pager(self) -> None:
+        import errno
+        import pty
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = b'{"TableNames":["test-table"]}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-amz-json-1.0")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as temp_dir, HTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            master, slave = pty.openpty()
+            try:
+                env = {
+                    **os.environ,
+                    "HOME": temp_dir,
+                    "PAGER": "/nonexistent-pager",
+                    "AWS_EC2_METADATA_DISABLED": "true",
+                    "NO_PROXY": "127.0.0.1,localhost",
+                }
+                for key in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CONFIG_FILE",
+                            "AWS_SHARED_CREDENTIALS_FILE", "AWS_ENDPOINT_URL"):
+                    env.pop(key, None)
+                result = subprocess.run(
+                    [
+                        "aws", "dynamodb", "list-tables", "--no-sign-request",
+                        "--region", "us-east-1", "--endpoint-url",
+                        f"http://127.0.0.1:{server.server_port}",
+                    ],
+                    env=env, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave, timeout=20,
+                )
+                os.close(slave)
+                slave = -1
+                try:
+                    output = os.read(master, 65536).decode(errors="replace")
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    output = ""
+                self.assertEqual(result.returncode, 0, output)
+                self.assertIn("test-table", output)
+            finally:
+                os.close(master)
+                if slave != -1:
+                    os.close(slave)
+                server.shutdown()
+                thread.join()
+
+    def test_frontend_deploy_checks_inputs_before_running_commands(self) -> None:
+        result = subprocess.run(
+            ["/bin/bash", str(ROOT / "scripts/deploy_frontend.sh")],
+            env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("NEXT_PUBLIC_API_BASE_URL", result.stderr)
+
+    def test_frontend_deploy_uses_build_output_and_public_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            scripts = root / "scripts"
+            frontend = root / "frontend"
+            bin_dir = root / "bin"
+            for directory in (scripts, frontend, bin_dir):
+                directory.mkdir()
+            (scripts / "deploy_frontend.sh").write_text(
+                (ROOT / "scripts/deploy_frontend.sh").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (bin_dir / "npm").write_text(
+                '#!/bin/sh\nprintf "npm %s\\n" "$*" >> "$TEST_LOG"\n'
+                'if [ "$1" = run ]; then\n'
+                '  [ "$NEXT_PUBLIC_DEV_AUTH" = false ] || exit 1\n'
+                '  [ "$NEXT_PUBLIC_API_BASE_URL" = https://api.example.test ] || exit 1\n'
+                '  mkdir -p out/_next/static && touch out/index.html\n'
+                'fi\n',
+                encoding="utf-8",
+            )
+            for command in ("aws", "python3"):
+                (bin_dir / command).write_text(
+                    f'#!/bin/sh\nprintf "{command} %s\\n" "$*" >> "$TEST_LOG"\n',
+                    encoding="utf-8",
+                )
+            for executable in bin_dir.iterdir():
+                executable.chmod(0o755)
+            log = root / "commands.log"
+            result = subprocess.run(
+                ["/bin/bash", str(scripts / "deploy_frontend.sh")],
+                env={
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                    "TEST_LOG": str(log),
+                    "NEXT_PUBLIC_API_BASE_URL": "https://api.example.test",
+                    "NEXT_PUBLIC_COGNITO_DOMAIN": "https://auth.example.test",
+                    "NEXT_PUBLIC_COGNITO_CLIENT_ID": "client",
+                    "FRONTEND_S3_BUCKET": "example-bucket",
+                    "CLOUDFRONT_DISTRIBUTION_ID": "distribution",
+                },
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            commands = log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(commands[0], "npm ci --no-audit --no-fund")
+            self.assertEqual(commands[1], "npm run build")
+            self.assertTrue(commands[2].startswith("aws s3 sync out/_next/static/"))
+            self.assertTrue(commands[3].startswith("aws s3 sync out/"))
+            self.assertTrue(commands[4].startswith("aws cloudfront create-invalidation"))
+            self.assertTrue(commands[5].startswith("python3 "))
+
+    def test_manifest_binds_to_loopback_unless_container_mode_is_requested(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for args, expected in (([], "127.0.0.1"), (["--bind", "0.0.0.0"], "0.0.0.0")):
+                with self.subTest(address=expected):
+                    argv = [
+                        "manifest", "--org", "example", "--output-key",
+                        str(Path(temp_dir) / "key.pem"), *args,
+                    ]
+                    with patch.object(sys, "argv", argv), \
+                            patch.object(CREATE_MANIFEST, "HTTPServer", side_effect=OSError("stop")) as server:
+                        with self.assertRaisesRegex(OSError, "stop"):
+                            CREATE_MANIFEST.main()
+                        self.assertEqual(server.call_args.args[0], (expected, 8787))
+
     def test_tfvars_uses_terraform_defaults_and_replaces_indented_heredoc(self) -> None:
         defaults = MANAGE_TFVARS.terraform_defaults(
             (ROOT / "infrastructure/variables.tf").read_text(encoding="utf-8")

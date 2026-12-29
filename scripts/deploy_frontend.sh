@@ -6,17 +6,18 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AWS_REGION="${AWS_REGION:-ap-northeast-1}"
 
-for var_name in \
-  NEXT_PUBLIC_API_BASE_URL \
-  NEXT_PUBLIC_COGNITO_DOMAIN \
-  NEXT_PUBLIC_COGNITO_CLIENT_ID \
-  FRONTEND_S3_BUCKET \
-  CLOUDFRONT_DISTRIBUTION_ID; do
-  if [[ -z "${!var_name:-}" ]]; then
-    echo "Error: 必須環境変数 ${var_name} が未設定です。" >&2
+require_value() {
+  if [[ -z "$2" ]]; then
+    echo "Error: 必須環境変数 $1 が未設定です。" >&2
     exit 1
   fi
-done
+}
+
+require_value NEXT_PUBLIC_API_BASE_URL "${NEXT_PUBLIC_API_BASE_URL:-}"
+require_value NEXT_PUBLIC_COGNITO_DOMAIN "${NEXT_PUBLIC_COGNITO_DOMAIN:-}"
+require_value NEXT_PUBLIC_COGNITO_CLIENT_ID "${NEXT_PUBLIC_COGNITO_CLIENT_ID:-}"
+require_value FRONTEND_S3_BUCKET "${FRONTEND_S3_BUCKET:-}"
+require_value CLOUDFRONT_DISTRIBUTION_ID "${CLOUDFRONT_DISTRIBUTION_ID:-}"
 
 export NEXT_PUBLIC_DEV_AUTH="false"
 export NEXT_PUBLIC_API_BASE_URL
@@ -26,11 +27,7 @@ export NEXT_PUBLIC_COGNITO_CLIENT_ID
 cd "${ROOT_DIR}/frontend"
 
 echo "[1/5] Installing frontend dependencies..."
-if [[ -f package-lock.json ]]; then
-  npm ci --no-audit --no-fund
-else
-  npm install --no-audit --no-fund
-fi
+npm ci --no-audit --no-fund
 
 echo "[2/5] Building Next.js static export..."
 npm run build

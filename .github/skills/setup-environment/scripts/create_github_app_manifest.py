@@ -23,7 +23,7 @@ from pathlib import Path
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Interactive GitHub App Manifest creator (binds to 127.0.0.1 only)."
+        description="Interactive GitHub App Manifest creator."
     )
     parser.add_argument(
         "--org",
@@ -55,6 +55,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=8787,
         help="Local callback port on 127.0.0.1 (default: 8787).",
+    )
+    parser.add_argument(
+        "--bind",
+        choices=("127.0.0.1", "0.0.0.0"),
+        default="127.0.0.1",
+        help="Listen address. Use 0.0.0.0 only inside a container with a loopback-only published port.",
     )
     parser.add_argument(
         "--output-key",
@@ -227,7 +233,7 @@ def main() -> int:
 
             self.send_error(404)
 
-    server = HTTPServer(("127.0.0.1", args.port), Handler)
+    server = HTTPServer((args.bind, args.port), Handler)
     print(f"ブラウザで http://127.0.0.1:{args.port} を開き、作成ボタンを押してください（Ctrl+C で中断）...")
     try:
         while not done:

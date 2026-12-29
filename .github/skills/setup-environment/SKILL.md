@@ -15,7 +15,7 @@ description: >-
 
 ## 対話・安全原則
 
-1. **確認ファースト**: まず読み取り専用コマンドで現状を診断して簡潔に提示する。`sudo` を伴うツール導入（`install_tools.sh`）、コンテナ起動、`infrastructure/terraform.tfvars` の作成・更新、`terraform apply` の実行前には**必ずユーザーの承認を得る**。
+1. **確認ファースト**: まず読み取り専用コマンドで現状を診断して簡潔に提示する。ツールイメージのビルド、コンテナ起動、`infrastructure/terraform.tfvars` の作成・更新、`terraform apply` の実行前には**必ずユーザーの承認を得る**。
 2. **質問を小分けにする**: 分岐判断は `ask_question` ツールで提示し、自由入力値（Organization 名や許可 IP など）は現在のフェーズに必要な項目だけを簡潔に確認する。
 3. **既存設定とシークレットの保護**:
    - 既存の `infrastructure/terraform.tfvars` を無断で上書き・削除しない。更新する場合は差分案を提示して承認を得てから編集する。
@@ -42,16 +42,13 @@ description: >-
 
 ## トラック A: ローカル開発・検証環境（Docker Compose）
 
-### A-1. Docker / Compose v2・Python 確認
+### A-1. Docker / Compose v2 確認
 1. 読み取り専用でチェックする:
    ```bash
    ./scripts/check_tools.sh --with-docker --without-gh
    ```
    （ツール本体は [check_tools.sh](../../../scripts/check_tools.sh)）
-2. `docker compose` または `python3` が不足している場合、結果を伝えて承認を得てから [install_tools.sh](../../../scripts/install_tools.sh) を実行する:
-   ```bash
-   ./scripts/install_tools.sh --with-docker --without-gh
-   ```
+2. Docker または Compose が不足している場合は、ホストへの導入とデーモンの起動をユーザーに案内する。Python はホストに不要。
 
 ### A-2. コンテナ起動と疎通確認
 1. ユーザーの承認を得てから起動する:
@@ -64,7 +61,7 @@ description: >-
    - GHEC 開発者側シミュレーター: `http://localhost:8002`
    - バックエンド API Docs: `http://localhost:8000/docs`
    - RustFS コンソール (ローカル S3): `http://localhost:9001`（ID: `rustfsadmin` / PW: `rustfsadminpassword`）
-   - 単体テスト（必要に応じて確認）: `python3 -m unittest discover -s backend/tests -v`
+   - 単体テスト: ツールイメージをビルド後、`docker compose -f compose/tools.yaml run --rm --user "$(id -u):$(id -g)" tools python3 -m unittest discover -s backend/tests -v`
    - 補足: データは名前付きボリューム（`dynamodb-data` / `rustfs-data` / `mock-ghe-data`）に永続化される。完全初期化したい場合のみ `docker compose down -v` を実行する。
 
 ---
@@ -72,10 +69,10 @@ description: >-
 ## トラック B: AWS（東京 `ap-northeast-1`）+ GHEC 環境（Terraform 一括セットアップ）
 
 ### B-1. 前提 CLI ツールの診断と導入
-1. [check_tools.sh](../../../scripts/check_tools.sh) を実行し、結果を一覧表示する。
-2. 必須ツール（`aws`, `terraform >= 1.6.0`, `python3 >= 3.12`, `pip`, `node >= 20`, `npm`, `curl`, `jq`, `openssl`, `unzip`）に不足・旧版がある場合、`gh` CLI も入れるか確認した上で承認を得て [install_tools.sh](../../../scripts/install_tools.sh) を実行する:
-   - `gh` も導入: `./scripts/install_tools.sh`
-   - `gh` 不要（`curl` 運用のみ）: `./scripts/install_tools.sh --without-gh`
+1. ホストで [check_tools.sh](../../../scripts/check_tools.sh) を実行し、Docker の状態を確認する。
+2. 承認後、ホストで `./scripts/install_tools.sh` を実行してツールイメージをビルドする。
+3. [ツールコンテナの起動手順](../../../docs/setup.md#02-ツールコンテナの起動) に従い、必要なディレクトリを作成してコンテナを起動する。以降のトラック B、T、G、F のコマンドはコンテナ内で実行する。GitHub App の Manifest を使用する場合はポート `127.0.0.1:8787` の公開も指定する。
+4. コンテナ内で `./scripts/check_tools.sh` を実行する。外部の秘密鍵は個別に読み取り専用でマウントし、コンテナ内のパスを `tfvars` に指定する。
 
 ### B-2. AWS CLI (SSO) 認証の確認・設定（`aws configure sso`）
 
@@ -104,8 +101,7 @@ aws sts get-caller-identity --output json
 | CLI profile name | 任意（例: `issue-sync-prod`） |
 
 ```bash
-aws configure sso
-# ブラウザを開けない環境（SSH・ヘッドレス）: aws configure sso --no-browser
+aws configure sso --use-device-code --no-browser
 ```
 完了後、`aws configure list-profiles` でプロファイルが作成されたことを確認し、**プロファイル名をユーザーから聞く**。
 
@@ -113,7 +109,7 @@ aws configure sso
 1. 以降の `aws` / `terraform` コマンドに使うプロファイルを環境変数で指定する（コマンドごとに `AWS_PROFILE=<PROFILE_NAME>` を付与する。`terraform` の `local-exec` へも引き継がれる）。
 2. ログイン（未ログイン・期限切れ時）。ブラウザ承認が必要なため、出力された URL / コードをユーザーへ提示して承認してもらう:
    ```bash
-   AWS_PROFILE=<PROFILE_NAME> aws sso login            # ヘッドレス環境は --no-browser を付与
+   AWS_PROFILE=<PROFILE_NAME> aws sso login --use-device-code --no-browser
    AWS_PROFILE=<PROFILE_NAME> aws sts get-caller-identity --output json
    ```
 3. 取得された `Account` / `Arn` を提示し、デプロイ対象 AWS アカウントで間違いがないか**ユーザーに確認**する。違う場合は B-2-2 でプロファイルを選び直す。
@@ -232,10 +228,10 @@ Webhook URL と Secret は `terraform apply` が自動設定するため、apply
 
 ### G-2. 新規作成（未作成の場合）
 1. `github_repo_owner`、GHEC 種別（通常 `github.com` / Data Residency `<subdomain>.ghe.com`）を確認する。
-2. 承認を得て起動し、ブラウザ（`http://127.0.0.1:8787`）で作成ボタンを押してもらう（ホストの `127.0.0.1:8787` バインドと `/callback` 時の GitHub API 通信が必要なため、`BypassSandbox: true` かつ `IsDaemon: false` で実行し完了通知を待つ）:
+2. ホストの `127.0.0.1:8787` に公開したツールコンテナ内で承認を得て起動し、ブラウザで作成ボタンを押してもらう。同じ Docker ネットワーク上の他のコンテナからも接続できるため、信頼できないコンテナとはネットワークを共有しない:
    ```bash
    python3 .github/skills/setup-environment/scripts/create_github_app_manifest.py \
-     --org "<ORG>" --web-host "<GH_WEB_HOST>" --output-key "private-key.pem"
+     --org "<ORG>" --web-host "<GH_WEB_HOST>" --bind 0.0.0.0 --output-key "private-key.pem"
    ```
 3. 出力された `github_app_id` / `github_private_key_path` と Install URL を共有し、**対象リポジトリ 1 つのみ**へ Install してもらう。`.pem` は `.gitignore` 対象で、本文はチャットに出さない。
 

@@ -1,0 +1,40 @@
+FROM node:22.24.0-bookworm-slim AS node
+FROM hashicorp/terraform:1.9.8 AS terraform
+FROM amazon/aws-cli:2.27.49 AS aws
+FROM python:3.12.12-slim-bookworm
+
+ARG TARGETARCH
+ARG GH_VERSION=2.72.0
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git groff-base jq openssl unzip \
+    && case "$TARGETARCH" in \
+         amd64) checksum=ffd3a9791075cf6119531302b06554e658f38ed12675a7fbfbf4d6b114c77f38 ;; \
+         arm64) checksum=30d3b41200b7a195c340d0f121bd214450a10770e4e5164fbf76540a8a68e384 ;; \
+         *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${TARGETARCH}.tar.gz" \
+       -o /tmp/gh.tar.gz \
+    && echo "$checksum  /tmp/gh.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/gh.tar.gz --strip-components=2 -C /usr/local/bin "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" \
+    && rm /tmp/gh.tar.gz \
+    && rm -rf /var/lib/apt/lists
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+COPY --from=terraform /bin/terraform /usr/local/bin/terraform
+COPY --from=aws /usr/local/aws-cli/ /usr/local/aws-cli/
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws
+
+COPY requirements.txt /tmp/backend-requirements.txt
+COPY --from=mock_ghe requirements.txt /tmp/mock-ghe-requirements.txt
+RUN pip install --no-cache-dir -r /tmp/backend-requirements.txt -r /tmp/mock-ghe-requirements.txt
+
+ENV ISSUE_SYNC_TOOLING=1 \
+    AWS_PAGER="" \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /workspace
+CMD ["bash"]

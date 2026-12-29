@@ -1,9 +1,11 @@
-FROM node:22-alpine
+FROM node:22.24.0-bookworm-slim
+
+ENV NEXT_TELEMETRY_DISABLED=1
 
 WORKDIR /app
 
-COPY package.json /app/package.json
-RUN npm install
+COPY package.json package-lock.json /app/
+RUN npm ci --no-audit --no-fund
 
 COPY . /app
 
