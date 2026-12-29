@@ -74,7 +74,12 @@ docker compose up --build
 ├── mock_ghe/                  # ローカル検証用 GHEC 開発者側シミュレーター & Webhook送信UI
 ├── infrastructure/            # Terraform（既存環境と分離したAWSサーバーレススタック）
 ├── scripts/
-│   └── build_lambda_package.sh
+│   ├── build_lambda_package.sh  # Lambda (ARM64/Python 3.12) ZIP ビルド
+│   ├── check_tools.sh           # 前提 CLI ツールの導入有無・バージョン一括確認スクリプト
+│   ├── configure_github.py      # GHEC 必須ラベル同期・GitHub App Webhook 自動設定・事前検証
+│   ├── deploy_frontend.sh       # Next.js ビルド・S3 同期・CloudFront キャッシュ無効化
+│   ├── install_tools.sh         # 前提 CLI ツール（AWS CLI/Terraform/Node/Python/gh 等）の導入スクリプト
+│   └── preflight_check.sh       # terraform apply 前の事前設定（AWS/Cognito/GitHub App）一括確認
 └── docs/
     ├── architecture.md        # 要件定義・詳細アーキテクチャ設計書
     ├── setup.md               # GitHub App設定・AWSデプロイ・日常運用ガイド
