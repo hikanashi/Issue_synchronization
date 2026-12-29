@@ -38,6 +38,8 @@
 
 ### 0.2 ツールコンテナの起動
 
+> 既存のローカル State を移行する場合は、構成更新・再ビルド前に旧環境で 2.3 のバックアップを取得してください。
+
 リポジトリのルートで、ホスト側から次を実行します。
 
 ```bash
@@ -255,6 +257,8 @@ python3 .github/skills/setup-environment/scripts/manage_tfvars.py --init
 
 ### 2.3 Terraform State の S3 保存と一括デプロイ
 
+> **ローカル State から移行する場合は、構成の更新・ツールイメージの再ビルドより先に**、下記「既存のローカル State を移行する場合」のバックアップを旧構成で取得してください。
+
 #### 保存先の準備
 
 古いツールイメージは再ビルドしてください。State 用バケットは `terraform init` より先に AWS CLI で用意します。Terraform 管理外のため、作成に State は不要で、`terraform destroy` でも削除されません。AWS SSO ログイン後、対象の `AWS_PROFILE` を指定したシェルでリポジトリ直下から実行します。
@@ -290,7 +294,7 @@ BUCKET='実際のバケット名に置き換える'
 terraform -chdir=infrastructure init -backend-config=backend.hcl
 ```
 
-既存環境では `terraform -chdir=infrastructure state list` が空または想定外なら、保存先を確認するまで作業を止めてください。
+既存環境では `terraform -chdir=infrastructure state list` が失敗、空または想定外なら、保存先を確認するまで `plan`・`apply` を実行しないでください。
 
 #### 既存のローカル State を移行する場合（環境ごとに一度だけ）
 
@@ -298,12 +302,20 @@ terraform -chdir=infrastructure init -backend-config=backend.hcl
 
 ```bash
 umask 077
-backup_dir=$(mktemp -d)
+backup_dir=$(mktemp -d "$HOME/state-backup.XXXXXXXX")
+printf 'バックアップ先: %s\n' "$backup_dir"
 cp infrastructure/terraform.tfstate "$backup_dir/before.tfstate"
 terraform -chdir=infrastructure state list > "$backup_dir/before.list"
 ```
 
-バックアップを安全な永続領域にも退避し、構成を更新して保存先を準備します。新規用の `init` の代わりに次を実行し、コピー先を確認して移行を承認します。
+両ファイルの作成に成功したことを確認し、表示されたパスを記録します。0.2 のデプロイ用コンテナでは `$HOME` がホストの `~/.issue-sync-tools` に永続化されます。構成更新・再ビルド後、同じマウントで起動し、「保存先の準備」を実施します。次の例のパスを記録した値に置き換えて変数を再設定し、両ファイルが空でないことを確認します。失敗した場合は中断します。
+
+```bash
+backup_dir="$HOME/state-backup.XXXXXXXX"
+test -s "$backup_dir/before.tfstate" && test -s "$backup_dir/before.list"
+```
+
+新規用の `init` の代わりに次を実行し、コピー先を確認して移行を承認します。
 
 ```bash
 terraform -chdir=infrastructure init -backend-config=backend.hcl -migrate-state
@@ -317,11 +329,21 @@ diff -u "$backup_dir/before.list" "$backup_dir/after.list"
 
 [S3 バックエンド](../infrastructure/versions.tf) は `use_lockfile = true` で同時更新を防ぎます。競合時は `.tflock` を削除したりロックを無効化したりせず、先行処理の終了後に再実行してください。
 
-破損・誤削除時は全員の更新と CI を停止し、実行中の処理やロックがないことを確認します。復元権限のある担当者が S3 コンソールで対象キーの「バージョンの表示」を有効にし、現在のバージョン ID を記録します。正常な旧バージョンを選び、同じバケット・同じキーにコピーして新しい現行版にします。過去の版やロックファイルは削除しません。`state list` と `plan` で実環境との整合性を確認してから更新を再開します。
+破損・誤削除時は全員の更新と CI を停止し、実行中の処理やロックがないことを確認します。復元担当者は S3 コンソールの「バージョンの表示」で対象キーの現行バージョン ID を記録し、正常な旧版の ID を特定します。`backend.hcl` と照合して以下の値を置き換え、[AWS の復元手順](https://docs.aws.amazon.com/AmazonS3/latest/userguide/RestoringPreviousVersions.html) に従い旧版を同じキーにコピーします。
+
+```bash
+BUCKET='対象バケット名'
+KEY='issue-synchronization/prod/terraform.tfstate'
+VERSION_ID='復元する旧版のバージョン ID'
+aws s3api copy-object --region ap-northeast-1 --bucket "$BUCKET" --key "$KEY" \
+  --copy-source "$BUCKET/$KEY?versionId=$VERSION_ID" --query VersionId --output text
+```
+
+新しい現行版の ID を確認します。過去の版やロックファイルは削除しません。`state list` が想定どおりであることを確認し、`plan` で実環境との整合性を確認してから更新を再開します。
 
 #### デプロイ
 
-`plan` で移行に起因する再作成・削除がないことを確認してから `apply` します。
+自動ビルド・配信が有効な場合、`backend/Dockerfile.tools` の更新によるハッシュ変更で `terraform_data.lambda_build`・`terraform_data.frontend_deploy` の置き換えと Lambda コード更新が計画されることがあります。これは State 移行による AWS 実リソースの再作成とは異なります。`plan` で実リソースの削除・再作成や説明できない差分があれば、`apply` せず原因を確認してください。
 
 ```bash
 terraform -chdir=infrastructure plan

@@ -69,6 +69,8 @@ description: >-
 ## トラック B: AWS（東京 `ap-northeast-1`）+ GHEC 環境（Terraform 一括セットアップ）
 
 ### B-1. 前提 CLI ツールの診断と導入
+ローカル State を移行する場合は、構成更新・ツール再ビルドの前に [セットアップ手順](../../../docs/setup.md) 2.3 の旧構成でのバックアップを完了する。未取得ならここで中断する。
+
 1. ホストで [check_tools.sh](../../../scripts/check_tools.sh) を実行し、Docker の状態を確認する。
 2. 承認後、ホストで `./scripts/install_tools.sh` を実行してツールイメージをビルドする。
 3. [ツールコンテナの起動手順](../../../docs/setup.md#02-ツールコンテナの起動) に従い、必要なディレクトリを作成してコンテナを起動する。以降のトラック B、T、G、F のコマンドはコンテナ内で実行する。GitHub App の Manifest を使用する場合はポート `127.0.0.1:8787` の公開も指定する。
@@ -174,17 +176,19 @@ aws configure sso --use-device-code --no-browser
 
 ### B-7. `terraform init` / `plan` 確認と承認後の `terraform apply`
 1. `infrastructure/terraform.tfstate` が存在し、S3 への移行が未完了または不明な場合は、**`init` の前に処理を中断**し、[セットアップ手順](../../../docs/setup.md) 2.3 の「既存のローカル State を移行する場合」を案内する。自動で移行しない。
-2. 新規環境または既存の S3 State を利用する場合は、以下を実行する。`plan` の作成・変更リソース概要と**既存リソースの削除・破壊が 0 件であること**をユーザーに報告する:
+2. 新規構築か既存環境かをユーザーと確認し、初期化後に State を照合する:
    ```bash
    terraform -chdir=infrastructure init -backend-config=backend.hcl
-   terraform -chdir=infrastructure plan
+   terraform -chdir=infrastructure state list
    ```
-3. **ユーザーの明示的な承認を得てから**適用する:
+   既存環境で一覧の取得に失敗した場合や一覧が空・想定外の場合は **`plan`・`apply` を中断**し、アカウント・バケット・キーを再確認する。新規構築では State が未作成または空と確認できた場合のみ進む。権限・通信エラーは未作成とみなさない。
+3. `terraform -chdir=infrastructure plan` の結果を提示する。`backend/Dockerfile.tools` 更新に伴う `terraform_data.lambda_build`・`terraform_data.frontend_deploy` の置き換えと Lambda コード更新は、自動ビルド・配信が有効なら想定される。これらと AWS 実リソースの削除・再作成を区別し、実リソースの削除・再作成や説明できない差分があれば中断する。
+4. **ユーザーの明示的な承認を得てから**適用する:
    ```bash
    terraform -chdir=infrastructure apply
    ```
    （非対話実行する場合は承認後に `-auto-approve` を付与してよい。）
-4. 適用後、`terraform -chdir=infrastructure output` から以下を提示し、ログイン・要望登録・GHEC 同期の疎通確認を案内する:
+5. 適用後、`terraform -chdir=infrastructure output` から以下を提示し、ログイン・要望登録・GHEC 同期の疎通確認を案内する:
    - `portal_url`（顧客ポータル URL）
    - `cognito_hosted_ui_domain`（自動解決された Hosted UI URL）
    - `github_webhook_url`（自動設定済みの Webhook URL）
@@ -290,7 +294,7 @@ python3 .github/skills/setup-environment/scripts/manage_tfvars.py --dry-run \
 - **順序の原則**: F-2・F-3（GitHub）がすべて完了（または「後で作成」で合意）するまで F-4 以降（AWS）へ進まない。AWS 認証の確認は GitHub 設定の後に行う。
 - F-2 は AWS 認証なしで実行できる。GitHub 側の値（`github_app_id` / `github_installation_id` / `github_private_key_path`）は F-3 で `manage_tfvars.py` により `tfvars` へ反映してから AWS 関連へ進む。「後で作成する」場合は空のまま進め、F-9 で再 apply を案内する。
 - F-3 / F-6 の前に `manage_tfvars.py --inspect` で構文エラー・サンプル値の残りがないか確認する。`tfvars` の更新は毎回 dry-run → 承認 → 書き込みで行う。
-- `terraform apply` は必ず `plan` 結果（既存リソースの削除・破壊が 0 件であること）を提示し、**明示的な承認後にのみ**実行する。失敗時は出力を要約し、原因と再実行方法をユーザーと確認する（`apply` は再実行可能）。
+- B-7 の State 照合後、`plan` でビルド・配信用 `terraform_data` の置き換えと Lambda コード更新を AWS 実リソースの削除・再作成と区別する。後者や想定外の差分がないことを提示し、**明示的な承認後にのみ** `terraform apply` を実行する。失敗時は出力を要約し、原因と再実行方法をユーザーと確認する。
 
 ### F-9. 完了確認
 1. `terraform -chdir=infrastructure output` から `portal_url` / `cognito_hosted_ui_domain` / `github_webhook_url` / `automation_enabled` を提示する。
