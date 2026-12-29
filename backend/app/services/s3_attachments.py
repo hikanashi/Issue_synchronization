@@ -78,14 +78,23 @@ class S3AttachmentService:
         import boto3
         from botocore.config import Config
 
-        cfg_kwargs: dict[str, Any] = {"signature_version": "s3v4"}
         if endpoint:
-            cfg_kwargs["s3"] = {"addressing_style": "path"}
+            resolved_endpoint = endpoint
+            addressing_style = "path"
+        else:
+            # AWS S3ではグローバルエンドポイント (s3.amazonaws.com) が 307 リダイレクトし
+            # CORS ヘッダ欠落によるブラウザ Failed to fetch を起こすためリージョナル仮想ホスト形式を強制する
+            resolved_endpoint = f"https://s3.{self.region}.amazonaws.com"
+            addressing_style = "virtual"
+
         return boto3.client(
             "s3",
             region_name=self.region,
-            endpoint_url=endpoint or None,
-            config=Config(**cfg_kwargs),
+            endpoint_url=resolved_endpoint,
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": addressing_style},
+            ),
         )
 
     @property

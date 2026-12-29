@@ -31,6 +31,7 @@ data "aws_iam_policy_document" "lambda_permissions" {
     actions = [
       "dynamodb:GetItem",
       "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
       "dynamodb:DeleteItem",
       "dynamodb:Query",
       "dynamodb:Scan",
