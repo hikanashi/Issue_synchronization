@@ -14,6 +14,8 @@
   1. AWS CLI の SSO ログイン（`aws configure sso` / `aws sso login`）
   2. GitHub App 本体の新規作成と対象リポジトリへの Install（GitHub の仕様上、初回 1 回のみブラウザでの承認クリックが必要）
 
+> **💡 対話型セットアップ（GitHub Copilot / Antigravity Agent Skill）**: チャットで `/setup-environment`（または「開発環境をセットアップして」）と依頼すると、[setup-environment スキル](../.github/skills/setup-environment/SKILL.md) が現在の環境・GitHub App・`terraform.tfvars`・AWS SSO・Cognito の状態を順番に確認しながら、ローカル検証環境（Docker Compose）と AWS/GHEC 環境（Terraform）を対話形式でセットアップします。
+
 ---
 
 ## 0. 前提コマンドと作業環境の構築

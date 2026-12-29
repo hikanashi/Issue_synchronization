@@ -56,6 +56,10 @@ docker compose up --build
 
 ```text
 .
+├── .github/
+│   └── skills/                # GitHub Copilot / Antigravity 共通 Agent Skills
+│       ├── dynamodb-and-ghe-sync/  # Backend（DynamoDB / FastAPI / GHEC 同期）ガードレール
+│       └── setup-environment/      # 対話型・環境セットアップスキル
 ├── compose.yaml               # ルート Compose 定義（include で各サービスを統合）
 ├── compose/                   # サービス別 Docker Compose 定義
 │   ├── backend.yaml           # FastAPI バックエンド
