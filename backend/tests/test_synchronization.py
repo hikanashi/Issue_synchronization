@@ -22,7 +22,7 @@ from app.domain import (
     SignatureVerificationError,
     ValidationError,
 )
-from app.repositories.store import InMemoryRepository
+from app.repositories.store import DynamoDBRepository, InMemoryRepository
 from app.services.github_client import DownloadedAsset, FakeGitHubClient, GitHubAppClient
 from app.services.portal_service import PortalService
 from app.services.s3_attachments import InMemoryAttachmentService
@@ -816,12 +816,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             )
 
     def test_milestones_only_exposed_when_linked_to_visible_requests(self) -> None:
-        """[UT-12] 公開中の顧客要望に紐づくマイルストーンのみの同期・表示・自動除外.
-
-        対象: WebhookSyncService._handle_milestone_event() / _handle_issues_event() / PortalService.list_milestones()
-        条件: 未紐づけマイルストーン受信、残存キャッシュ、2件への紐づけ・編集、片側解除、別マイルストーン付け替え、非表示化・再公開・削除、ポータル起票opened無視、代理起票openedを順に処理
-        期待値: 公開中の顧客要望に1件以上紐づくマイルストーンのみ保存・返却され、0件になった時点で除外・削除される
-        """
         ms_internal = {
             "number": 99,
             "title": "社内リファクタリング",
@@ -865,7 +859,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             "due_on": "2027-08-31T00:00:00Z",
         }
 
-        # 1. Unlinked internal milestone webhooks must be ignored and not stored
         res_created = self.webhook.handle_event(
             "milestone", {"action": "created", "milestone": ms_internal}
         )
@@ -877,7 +870,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertEqual(self.repo.list_milestones(), [])
         self.assertEqual(self.portal.list_milestones(), [])
 
-        # 2. Pre-existing unlinked milestone record in repository must still be filtered by API
         self.repo.save_milestone(
             MilestoneRecord(
                 milestone_id=98,
@@ -888,7 +880,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         )
         self.assertEqual(self.portal.list_milestones(), [])
 
-        # 3. Link two visible customer requests to milestone #12
         r1 = self.portal.create_request(
             title="要望1",
             category_id="feature",
@@ -937,7 +928,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             [m["milestone_id"] for m in self.portal.list_milestones()], [12]
         )
 
-        # 4. Editing a linked milestone syncs cache and both linked requests
         res_ms_edit = self.webhook.handle_event(
             "milestone", {"action": "edited", "milestone": ms_12_edited}
         )
@@ -951,7 +941,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             self.assertEqual(detail["milestone_title"], "v1.4.1（日程変更）")
             self.assertEqual(detail["milestone_due_on"], "2027-03-15")
 
-        # 5. Demilestoning r1 keeps milestone #12 visible because r2 is still linked
         self.webhook.handle_event(
             "issues",
             {
@@ -972,7 +961,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             [m["milestone_id"] for m in self.portal.list_milestones()], [12]
         )
 
-        # 6. Moving r2 from milestone #12 to #13 prunes #12 and exposes only #13
         self.webhook.handle_event(
             "issues",
             {
@@ -992,11 +980,8 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertEqual(
             [m["milestone_id"] for m in self.portal.list_milestones()], [13]
         )
-        self.assertNotIn(
-            12, [m.milestone_id for m in self.repo.list_milestones()]
-        )
+        self.assertIn(12, [m.milestone_id for m in self.repo.list_milestones()])
 
-        # 7. Hiding r2 prunes #13; re-labeling r2 with #13 restores visibility
         self.webhook.handle_event(
             "issues",
             {
@@ -1011,9 +996,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(self.portal.list_milestones(), [])
-        self.assertNotIn(
-            13, [m.milestone_id for m in self.repo.list_milestones()]
-        )
+        self.assertIn(13, [m.milestone_id for m in self.repo.list_milestones()])
 
         self.webhook.handle_event(
             "issues",
@@ -1035,7 +1018,6 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             [m["milestone_id"] for m in self.portal.list_milestones()], [13]
         )
 
-        # 8. Deleting r2 prunes #13 again
         self.webhook.handle_event(
             "issues",
             {
@@ -1053,11 +1035,8 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(self.portal.list_milestones(), [])
-        self.assertNotIn(
-            13, [m.milestone_id for m in self.repo.list_milestones()]
-        )
+        self.assertIn(13, [m.milestone_id for m in self.repo.list_milestones()])
 
-        # 9. Ignored portal-origin opened event does not save #15; agency opened saves #14
         res_portal_opened = self.webhook.handle_event(
             "issues",
             {
@@ -1101,6 +1080,33 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertEqual(
             [m["milestone_id"] for m in self.portal.list_milestones()], [14]
         )
+
+    def test_dynamodb_visible_request_scan_can_be_strongly_consistent(self) -> None:
+        class FakeTable:
+            scan_kwargs: dict[str, object] | None = None
+
+            def scan(self, **kwargs: object) -> dict[str, object]:
+                self.scan_kwargs = kwargs
+                return {"Items": []}
+
+        class FakeDdbResource:
+            def __init__(self) -> None:
+                self.table = FakeTable()
+
+            def Table(self, _name: str) -> FakeTable:
+                return self.table
+
+        resource = FakeDdbResource()
+        repository = DynamoDBRepository(
+            requests_table_name="requests",
+            comments_table_name="comments",
+            milestones_table_name="milestones",
+            dynamodb_resource=resource,
+        )
+
+        repository.list_visible_requests(consistent_read=True)
+
+        self.assertEqual(resource.table.scan_kwargs, {"ConsistentRead": True})
 
 
 if __name__ == "__main__":

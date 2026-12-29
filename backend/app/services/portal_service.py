@@ -59,7 +59,7 @@ class PortalService:
         ]
 
     def list_milestones(self) -> list[dict[str, Any]]:
-        visible_requests = self.repo.list_visible_requests()
+        visible_requests = self.repo.list_visible_requests(consistent_read=True)
         linked_milestone_ids = {
             r.milestone_id for r in visible_requests if r.milestone_id is not None
         }

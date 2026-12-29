@@ -203,10 +203,6 @@ class WebhookSyncService:
         self.repo.save_milestone(record)
         return ms_id, title, due_date
 
-    def _prune_milestone_if_unlinked(self, milestone_id: int) -> None:
-        if not self.repo.list_visible_requests(milestone_id=milestone_id):
-            self.repo.delete_milestone(milestone_id)
-
     def _handle_issues_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action", ""))
         issue = payload.get("issue") or {}
@@ -242,8 +238,6 @@ class WebhookSyncService:
         # Hide tracked request whenever either whitelist label is missing or issue is deleted
         if existing is not None and (not is_eligible or action == "deleted"):
             self.repo.set_request_visibility(existing.request_id, False, now)
-            if existing.milestone_id is not None:
-                self._prune_milestone_if_unlinked(existing.milestone_id)
             return {
                 "status": "ok",
                 "action": "hidden_request",
@@ -255,7 +249,6 @@ class WebhookSyncService:
         resolved_status = self.config.resolve_status_from_labels(labels, gh_state)
 
         if existing is not None:
-            previous_milestone_id = existing.milestone_id
             ms_id, ms_title, ms_due = self._upsert_milestone_from_payload(
                 issue.get("milestone")
             )
@@ -280,8 +273,6 @@ class WebhookSyncService:
                 existing.customer_markdown = rewritten_body
                 existing.attachments = mirrored_atts
             self.repo.save_request(existing)
-            if previous_milestone_id is not None and previous_milestone_id != ms_id:
-                self._prune_milestone_if_unlinked(previous_milestone_id)
             return {
                 "status": "ok",
                 "action": "updated_request",
@@ -416,7 +407,9 @@ class WebhookSyncService:
 
         ms_id = int(ms["number"])
         now = utc_now_iso()
-        linked_requests = self.repo.list_visible_requests(milestone_id=ms_id)
+        linked_requests = self.repo.list_visible_requests(
+            milestone_id=ms_id, consistent_read=True
+        )
         if action == "deleted":
             self.repo.delete_milestone(ms_id)
             for req in linked_requests:
@@ -426,7 +419,6 @@ class WebhookSyncService:
             return {"status": "ok", "action": "deleted_milestone"}
 
         if not linked_requests:
-            self.repo.delete_milestone(ms_id)
             return {"status": "ignored", "action": "ignored_unlinked_milestone"}
 
         _, title, due_date = self._upsert_milestone_from_payload(ms)
