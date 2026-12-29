@@ -23,7 +23,9 @@ ALLOWED_CONTENT_TYPES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 
-FILENAME_SANITIZE_RE = re.compile(r"[^A-Za-z0-9._-\u3000-\u9fff\uff00-\uffef]")
+FILENAME_SANITIZE_RE = re.compile(
+    r"[^A-Za-z0-9._\u3000-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U0002fa1f-]"
+)
 
 
 def sanitize_filename(filename: str) -> str:

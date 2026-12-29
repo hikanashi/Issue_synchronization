@@ -50,6 +50,12 @@ python3 -m unittest discover -s backend/tests -v
 | 要望登録（ポータル側） | `category_id="feature"`, テキスト・選択・チェックボックス（2項目）・日付・添付1件を指定して `create_request()` | `category_id == "feature"`, `status == "open"`, `status_label == "受付済"`, 添付1件の `download_url` が `https://example-s3.local/get/` で始まること |
 | GHEC Issue 生成 | 上記登録の副作用として `FakeGitHubClient.created_issues` を確認 | Issue 件数が1件、タイトルが `[機能追加・改善要望] CSV一括エクスポート機能の追加`、ラベルが `["customer-portal", "category:feature"]`、本文に `### 背景・現状の課題`・入力本文・`- [x] 一般利用者`・`### 添付ファイル`・`<!-- portal-request-id: <request_id> -->` が含まれること |
 
+### 添付ファイル名の保持（#27）
+
+要望に `画面キャプチャ.png`、コメントに `補足資料-01.pdf` を添付する。
+アップロード直後、投稿後、詳細画面の再読み込み後に元の名前が表示され、GHEC 側のリンク名も一致することを確認する。
+英数字の `screen-01_v2.png` でも同様に確認する。
+
 ### UT-03: 動的フォーム入力バリデーション
 
 | サブケース | 条件・入力 | 期待値 |

@@ -7,6 +7,7 @@ import types
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -53,6 +54,18 @@ def _restore_modules(prev: dict[str, Any]) -> None:
 
 
 class S3AttachmentServiceTestCase(unittest.TestCase):
+    def test_presigned_upload_preserves_japanese_and_ascii_names(self) -> None:
+        client = Mock()
+        service = S3AttachmentService(bucket="my-bucket", s3_client=client)
+        for name in ("画面キャプチャ.png", "screen-01_v2.png", "𠮷﨑（確認）.png"):
+            with self.subTest(name=name):
+                upload = service.create_presigned_upload(
+                    filename=name, content_type="image/png", size_bytes=128
+                )
+                self.assertEqual(upload.attachment.filename, name)
+                key = client.generate_presigned_url.call_args.kwargs["Params"]["Key"]
+                self.assertEqual(key, f"uploads/{upload.attachment.attachment_id}/{name}")
+
     def test_aws_mode_uses_regional_virtual_hosted_endpoint(self) -> None:
         calls: list[dict[str, Any]] = []
         prev = _install_boto3_stubs(calls)

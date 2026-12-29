@@ -148,6 +148,39 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertIn("### 添付ファイル", gh_issue["body"])
         self.assertIn("<!-- portal-origin: portal -->", gh_issue["body"])
 
+    def test_attachment_names_survive_request_and_comment_reload(self) -> None:
+        user = dict(user_sub="owner", user_name="Owner", user_email="owner@example.com")
+
+        def upload(filename: str, content_type: str) -> str:
+            result = self.portal.create_presigned_upload(
+                filename=filename, content_type=content_type, size_bytes=128, user_sub=user["user_sub"]
+            )
+            self.assertEqual(result.attachment.filename, filename)
+            return result.attachment.attachment_id
+
+        request_name = "画面キャプチャ.png"
+        comment_name = "補足資料-01.pdf"
+        request = self.portal.create_request(
+            title="添付の確認",
+            category_id="question",
+            answers={"target_feature": "画面", "question_detail": "添付を確認"},
+            attachment_ids=[upload(request_name, "image/png")],
+            **user,
+        )
+        comment = self.portal.add_customer_comment(
+            request_id=request["request_id"],
+            body="補足",
+            attachment_ids=[upload(comment_name, "application/pdf")],
+            **user,
+        )
+        detail = self.portal.get_request_detail(request["request_id"])
+        for item in (request, detail):
+            self.assertEqual(item["attachments"][0]["filename"], request_name)
+        for item in (comment, detail["comments"][0]):
+            self.assertEqual(item["attachments"][0]["filename"], comment_name)
+        self.assertIn(request_name, self.github.created_issues[0]["body"])
+        self.assertIn(comment_name, self.github.created_comments[0]["body"])
+
     def test_request_body_patch_failure_is_retried_for_existing_issue(self) -> None:
         class IntermittentBodyUpdateClient(FakeGitHubClient):
             def __init__(self) -> None:
