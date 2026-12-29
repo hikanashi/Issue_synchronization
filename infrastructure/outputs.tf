@@ -10,7 +10,17 @@ output "api_base_url" {
 
 output "github_webhook_url" {
   description = "GitHub Appに設定するWebhook受信URL"
-  value       = "${aws_apigatewayv2_api.http_api.api_endpoint}/webhooks/github"
+  value       = local.github_webhook_endpoint
+}
+
+output "cognito_user_pool_id" {
+  description = "連携または新規作成された Amazon Cognito User Pool ID"
+  value       = local.cognito_user_pool_id
+}
+
+output "cognito_user_pool_created" {
+  description = "Terraform が Cognito User Pool を新規作成したかどうか"
+  value       = local.create_cognito_user_pool
 }
 
 output "cognito_client_id" {
@@ -19,8 +29,8 @@ output "cognito_client_id" {
 }
 
 output "cognito_hosted_ui_domain" {
-  description = "フロントエンドの NEXT_PUBLIC_COGNITO_DOMAIN に設定する Hosted UI ドメインURL"
-  value       = trimsuffix(var.existing_cognito_domain, "/")
+  description = "フロントエンドの NEXT_PUBLIC_COGNITO_DOMAIN に設定する Hosted UI ドメインURL（自動解決結果）"
+  value       = local.resolved_cognito_domain
 }
 
 output "cognito_callback_url" {
@@ -45,5 +55,14 @@ output "ssm_parameter_names" {
     github_installation_id = aws_ssm_parameter.github_installation_id.name
     github_private_key     = aws_ssm_parameter.github_private_key.name
     webhook_secret         = aws_ssm_parameter.webhook_secret.name
+  }
+}
+
+output "automation_enabled" {
+  description = "terraform apply で有効化されている自動処理の一覧"
+  value = {
+    auto_build_lambda     = var.auto_build_lambda
+    auto_configure_github = var.auto_configure_github
+    auto_deploy_frontend  = var.auto_deploy_frontend
   }
 }

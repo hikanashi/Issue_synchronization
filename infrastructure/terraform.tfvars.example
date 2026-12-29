@@ -1,18 +1,169 @@
-project_name                  = "issue-sync-portal"
-environment                   = "prod"
-aws_region                    = "ap-northeast-1"
+# =============================================================================
+# Terraform 設定ファイル サンプル
+# コピーして使ってください:
+#   cp infrastructure/terraform.tfvars.example infrastructure/terraform.tfvars
+#
+# 編集後、事前設定の有無を一括確認してから apply します:
+#   ./scripts/preflight_check.sh
+#   terraform -chdir=infrastructure init
+#   terraform -chdir=infrastructure apply
+#
+# ※ terraform.tfvars は .gitignore 対象のため Git にはコミットされません。
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# ① 基本設定
+# -----------------------------------------------------------------------------
+
+# 【原則変更不要】新規作成する AWS リソース名の先頭に付ける識別用プレフィックス。
+# ※ GitHub Projects や既存システムの案件 ID を指すものではありません。
+# ※ 例: Lambda は "issue-sync-portal-prod-api"、DynamoDB は "issue-sync-portal-prod-requests" になります。
+# ※ 同じ AWS アカウント内で名前が衝突しない限り "issue-sync-portal" のままで問題ありません。
+# （使用可能文字: 半角英小文字・数字・ハイフン）
+project_name = "issue-sync-portal"
+
+# 【原則変更不要】環境識別子。本番は "prod"、検証環境を分ける場合は "staging" 等にします。
+# ※ AWS リソース名および SSM パラメータパス (/<project_name>/<environment>/...) に使われます。
+environment = "prod"
+
+# 【変更不要】デプロイ先の AWS リージョン。東京リージョンは "ap-northeast-1" です。
+aws_region = "ap-northeast-1"
+
+
+# -----------------------------------------------------------------------------
+# ② Amazon Cognito 認証設定（既存流用 または 新規自動作成）
+# -----------------------------------------------------------------------------
+
+# 【要選択】既存プール流用時は実 ID、新規作成時は空文字 "" に書き換えてください。
+# ※ 既存プールを流用する場合: AWS コンソール > Cognito > ユーザープール一覧、または
+#   aws cognito-idp list-user-pools --region ap-northeast-1 --max-results 20
+#   で確認した ID（例: "ap-northeast-1_AbCdEf123"）を指定します（既存プール自体は変更されません）。
+# ※ 既存プールが無く新規作成する場合: 空文字 "" にすると、本システム専用の Cognito User Pool と Hosted UI ドメインを Terraform で新規作成します。
+# ※ サンプル値 "ap-northeast-1_XXXXXXXXX" のままだと、誤って新規作成されないよう事前チェック・terraform plan で停止します。
 existing_cognito_user_pool_id = "ap-northeast-1_XXXXXXXXX"
 
-# 既存のCognito App Clientをそのまま使う場合は指定（空文字なら専用SPA Clientを1つ作成）
-existing_cognito_client_id    = ""
+# 【空欄推奨】既存の Cognito App Client ID をそのまま流用する場合のみ指定します。
+# ※ 空文字 "" のままなら、専用 SPA App Client（Secret なし）を1つ自動作成します。
+existing_cognito_client_id = ""
 
-# 既存のCognito Hosted UIドメインURL
-existing_cognito_domain       = "https://your-domain.auth.ap-northeast-1.amazoncognito.com"
+# 【空欄推奨（自動検出）】Cognito Hosted UI ドメインの URL。
+# ※ Cognito Hosted UI ドメインとは、未ログイン時にリダイレクトされる Cognito 標準ログイン画面の URL
+#   （https://<プレフィックス>.auth.ap-northeast-1.amazoncognito.com または独自ドメイン）のことです。
+# ※ 確認方法（AWS コンソール）: 東京リージョン > Amazon Cognito > ユーザープール > 対象プール >
+#   「アプリケーションの統合」タブ > 「ドメイン」（新 UI では「ブランディング」>「ドメイン」）。
+# ※ 確認方法（AWS CLI）:
+#   aws cognito-idp describe-user-pool --region ap-northeast-1 \
+#     --user-pool-id "<UserPoolID>" \
+#     --query 'UserPool.{DomainPrefix:Domain,CustomDomain:CustomDomain}' --output table
+#   → DomainPrefix が <prefix> なら "https://<prefix>.auth.ap-northeast-1.amazoncognito.com"
+#   → CustomDomain が <custom> なら "https://<custom>" / 両方 None なら未設定
+# ※ 空文字 "" のままにすれば、既存 User Pool からの自動取得（または新規作成時の自動生成ドメイン）を使用します。
+# ※ 独自ドメイン等を手動で強制指定したい場合のみフル URL を記入してください。
+existing_cognito_domain = ""
 
-# CloudFront Functions で許可する顧客送信元 IP / CIDR リスト（空配列 [] で一時的に制限解除）
-allowed_cidrs                 = ["203.0.113.10/32"]
+# 【通常は空文字】Hosted UI ドメインのプレフィックス（予約語 aws/amazon/cognito 不可）。
+# ※ 既存 User Pool に Hosted UI ドメインが未設定と preflight_check.sh で出た場合、
+#   または新規 User Pool のドメイン名を手動指定したい場合のみ指定します（新規作成時は空欄なら自動生成）。
+# ※ 既に Hosted UI ドメインがある既存 User Pool では必ず空文字 "" にしてください。
+create_cognito_domain_prefix = ""
 
-# GitHub Enterprise Cloud リポジトリ設定
-github_api_base_url           = "https://api.github.com"
-github_repo_owner             = "your-enterprise-org"
-github_repo_name              = "your-system-repository"
+# 【通常は false】新規 Cognito User Pool 作成時 (existing_cognito_user_pool_id = "") に自己サインアップを許可するか。
+# ※ false（推奨）なら管理者が作成したユーザーのみログイン可能、true ならログイン画面から誰でも登録できます。
+cognito_allow_self_signup = false
+
+# 【通常は変更不要】ポータル専用 App Client で許可する Identity Provider 名一覧。
+# ※ Cognito 標準ユーザーを使う場合は ["COGNITO"] のまま。外部 SAML/OIDC IdP 連携時のみ追加します。
+cognito_identity_providers = ["COGNITO"]
+
+# 【通常は変更不要】CloudFront 標準 URL (/auth/callback/) 以外に追加許可する OAuth2 コールバック URL。
+cognito_additional_callback_urls = []
+
+# 【通常は変更不要】CloudFront 標準 URL (/) 以外に追加許可するログアウト後リダイレクト URL。
+cognito_additional_logout_urls = []
+
+
+# -----------------------------------------------------------------------------
+# ③ アクセス制限（CloudFront Functions）
+# -----------------------------------------------------------------------------
+
+# 【要設定】ポータル (/* および /api/*) へのアクセスを許可する送信元 IP / CIDR リスト。
+# ※ 例: ["203.0.113.10/32"] や ["203.0.113.0/24", "198.51.100.5/32"]
+# ※ 空配列 [] にすると一時的に IP 制限を無効化できます（初期疎通確認時など）。
+allowed_cidrs = []
+
+
+# -----------------------------------------------------------------------------
+# ④ GitHub Enterprise Cloud (GHEC) & GitHub App 連携設定
+# -----------------------------------------------------------------------------
+
+# 【通常は変更不要】GHEC API ベース URL。
+# ※ 通常の GHEC (github.com) は "https://api.github.com" のまま。
+# ※ GHEC Data Residency (<subdomain>.ghe.com) 利用時のみ "https://api.<subdomain>.ghe.com" に変更します。
+github_api_base_url = "https://api.github.com"
+
+# 【要設定（必須）】連携先 GHEC リポジトリの Organization 名（またはオーナー名）。
+# ※ リポジトリ URL が https://github.com/acme-corp/my-app なら "acme-corp" です。
+github_repo_owner = "your-enterprise-org"
+
+# 【要設定（必須）】連携先 GHEC リポジトリ名。
+# ※ リポジトリ URL が https://github.com/acme-corp/my-app なら "my-app" です。
+github_repo_name = "your-system-repository"
+
+# 【推奨：指定すると全自動】GitHub App の数値 ID（例: "123456"）。
+# ※ 下記の 3 項目（github_app_id / github_installation_id / github_private_key_path）をすべて設定すると、
+#   terraform apply が SSM Parameter Store 登録・Webhook URL/Secret 更新・必須ラベル同期まで一括自動実行します。
+# ※ まだ GitHub App を作成していない場合は空文字 "" のままでも AWS 基盤のみ先に構築できます（後で記入して再 apply）。
+github_app_id = ""
+
+# 【推奨：指定すると全自動】対象リポジトリに Install した GitHub App の Installation ID（例: "98765432"）。
+# ※ 分からない場合は github_app_id と github_private_key_path だけ先に書いて
+#   ./scripts/preflight_check.sh を実行すると、検出された Installation ID が画面に表示されます。
+github_installation_id = ""
+
+# 【推奨：指定すると全自動】発行した GitHub App 秘密鍵 (.pem) のファイルパス。
+# ※ 絶対パス・"~/..."・リポジトリルート相対（例: "private-key.pem"）・infrastructure/ 相対のいずれでも指定できます。
+# ※ *.pem は .gitignore 対象のため Git にはコミットされません。
+github_private_key_path = ""
+
+# 【通常は空文字（ファイルパス指定を利用）】CI/CD 等で .pem 本文を直接渡す場合のみ使用します。
+github_private_key = ""
+
+# 【空欄推奨（自動生成）】GitHub Webhook HMAC-SHA256 署名検証用のシークレット文字列。
+# ※ 空文字 "" のままにすれば Terraform が 64 文字のランダム文字列を自動生成し、
+#   SSM Parameter Store と GitHub App Webhook 設定の両方へ自動反映します。
+github_webhook_secret = ""
+
+# GitHub App 情報を未設定のまま AWS 基盤のみ初期作成する場合は、
+# 初回 terraform apply に -var='allow_unconfigured_github_parameters=true' を指定してください。
+
+# 【通常は空文字】GitHub App 認証情報を使わず、ラベル同期だけ PAT で行う場合のみ指定します。
+github_token = ""
+
+
+# -----------------------------------------------------------------------------
+# ⑤ Terraform 自動化スイッチ（通常はすべて true のまま変更不要）
+# -----------------------------------------------------------------------------
+
+# 【変更不要】true なら terraform apply 時に Lambda デプロイ ZIP を自動ビルドします。
+auto_build_lambda = true
+
+# 【変更不要】true なら terraform apply 時に GHEC 必須ラベル同期 & GitHub App Webhook 設定を自動実行します。
+auto_configure_github = true
+
+# 【変更不要】true なら terraform apply 時に Next.js ビルド・S3 同期・CloudFront キャッシュ無効化を自動実行します。
+auto_deploy_frontend = true
+
+
+# -----------------------------------------------------------------------------
+# ⑥ 運用・コスト調整（通常は変更不要）
+# -----------------------------------------------------------------------------
+
+# 【変更不要】DynamoDB のポイントインタイムリカバリ (PITR)。コスト最小化のためデフォルト false。
+enable_dynamodb_pitr = false
+
+# 【変更不要】CloudWatch Logs 保持日数。ログ保管コスト抑制のためデフォルト 14 日。
+log_retention_days = 14
+
+# 【通常は変更不要】auto_build_lambda = false の場合のみ参照する手動ビルド済み Lambda ZIP のパス。
+lambda_package_path = "./build/lambda.zip"

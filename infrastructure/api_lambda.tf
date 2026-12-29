@@ -88,8 +88,8 @@ resource "aws_lambda_function" "api" {
   runtime          = "python3.12"
   architectures    = ["arm64"]
   handler          = "app.main.handler"
-  filename         = var.lambda_package_path
-  source_code_hash = fileexists(var.lambda_package_path) ? filebase64sha256(var.lambda_package_path) : null
+  filename         = var.auto_build_lambda ? local.auto_lambda_zip_path : var.lambda_package_path
+  source_code_hash = var.auto_build_lambda ? null : (fileexists(var.lambda_package_path) ? filebase64sha256(var.lambda_package_path) : null)
   memory_size      = 256
   timeout          = 30
 
@@ -109,12 +109,17 @@ resource "aws_lambda_function" "api" {
       SSM_GITHUB_PRIVATE_KEY_PARAM     = aws_ssm_parameter.github_private_key.name
       SSM_WEBHOOK_SECRET_PARAM         = aws_ssm_parameter.webhook_secret.name
       SSM_ORIGIN_VERIFY_PARAM          = aws_ssm_parameter.origin_verify_secret.name
+      SSM_CONFIG_VERSION               = sha256("${aws_ssm_parameter.github_app_id.version}:${aws_ssm_parameter.github_installation_id.version}:${aws_ssm_parameter.github_private_key.version}:${aws_ssm_parameter.webhook_secret.version}")
       PORTAL_BASE_URL                  = local.portal_base_url
       CORS_ALLOW_ORIGINS               = local.portal_base_url
     }
   }
 
-  depends_on = [aws_cloudwatch_log_group.lambda]
+  depends_on = [
+    aws_cloudwatch_log_group.lambda,
+    terraform_data.preflight_checks,
+    terraform_data.lambda_build,
+  ]
 }
 
 # ---------------------------------------------------------------------------
