@@ -111,13 +111,23 @@ function RequestDetailContent() {
 
   useEffect(() => {
     if (!detail || typeof window === "undefined") return;
-    const hash = window.location.hash;
-    if (!hash.startsWith("#attachment-")) return;
-    const attId = hash.slice("#attachment-".length);
-    if (!attId) return;
-    setHighlightedAttachmentId(attId);
-    const el = document.getElementById(`attachment-${attId}`);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const syncAttachmentHighlight = () => {
+      const hash = window.location.hash;
+      if (!hash.startsWith("#attachment-")) {
+        setHighlightedAttachmentId("");
+        return;
+      }
+
+      const attId = hash.slice("#attachment-".length);
+      setHighlightedAttachmentId(attId);
+      document
+        .getElementById(`attachment-${attId}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+
+    syncAttachmentHighlight();
+    window.addEventListener("hashchange", syncAttachmentHighlight);
+    return () => window.removeEventListener("hashchange", syncAttachmentHighlight);
   }, [detail]);
 
   const handleCommentSubmit = async (e: React.FormEvent) => {

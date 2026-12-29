@@ -71,6 +71,37 @@ class _FakeDdbResource:
 
 
 class DynamoDBRepositoryAttachmentTestCase(unittest.TestCase):
+    def test_set_request_body_sync_pending_aliases_attribute_names(self) -> None:
+        prev = _install_botocore_stub()
+        try:
+            table = _FakeRequestsTable()
+            repo = DynamoDBRepository(
+                requests_table_name="req",
+                comments_table_name="cmt",
+                milestones_table_name="ms",
+                dynamodb_resource=_FakeDdbResource(table),
+            )
+
+            repo.set_request_body_sync_pending("req_123", False)
+
+            kwargs = table.last_update_kwargs
+            self.assertEqual(kwargs["Key"], {"request_id": "req_123"})
+            self.assertEqual(
+                kwargs["ExpressionAttributeNames"],
+                {
+                    "#body_sync_pending": "github_body_sync_pending",
+                    "#request_id": "request_id",
+                },
+            )
+            self.assertIn("#body_sync_pending", kwargs["UpdateExpression"])
+            self.assertIn("#request_id", kwargs["ConditionExpression"])
+            self.assertEqual(
+                kwargs["ExpressionAttributeValues"],
+                {":pending": False},
+            )
+        finally:
+            _restore_botocore_stub(*prev)
+
     def test_consume_issued_attachment_escapes_reserved_keyword_consumed(self) -> None:
         prev = _install_botocore_stub()
         try:

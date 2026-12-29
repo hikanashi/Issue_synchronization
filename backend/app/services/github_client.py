@@ -36,6 +36,9 @@ class CreatedCommentResult:
     html_url: str
 
 
+class GitHubClientError(RuntimeError):
+    pass
+
 @dataclass(frozen=True)
 class DownloadedAsset:
     data: bytes
@@ -197,13 +200,18 @@ class GitHubAppClient:
             f"{self.api_base_url}/repos/{self.repo_owner}/{self.repo_name}"
             f"/issues/{issue_number}"
         )
-        resp = httpx.patch(
-            url,
-            headers=self._headers(),
-            json={"body": body},
-            timeout=15.0,
-        )
-        resp.raise_for_status()
+        try:
+            resp = httpx.patch(
+                url,
+                headers=self._headers(),
+                json={"body": body},
+                timeout=15.0,
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise GitHubClientError(
+                f"Failed to update GitHub issue #{issue_number} body"
+            ) from exc
 
     def create_issue_comment(
         self, *, issue_number: int, body: str
