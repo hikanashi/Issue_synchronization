@@ -23,7 +23,12 @@ from app.domain import (
     ValidationError,
 )
 from app.repositories.store import DynamoDBRepository, InMemoryRepository
-from app.services.github_client import DownloadedAsset, FakeGitHubClient, GitHubAppClient
+from app.services.github_client import (
+    DownloadedAsset,
+    FakeGitHubClient,
+    GitHubAppClient,
+    GitHubClientError,
+)
 from app.services.portal_service import PortalService
 from app.services.s3_attachments import InMemoryAttachmentService
 from app.services.webhook_sync import WebhookSyncService, verify_github_signature
@@ -112,6 +117,53 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertIn("- [x] 一般利用者", gh_issue["body"])
         self.assertIn("### 添付ファイル", gh_issue["body"])
         self.assertIn("<!-- portal-origin: portal -->", gh_issue["body"])
+
+    def test_request_body_patch_failure_is_retried_for_existing_issue(self) -> None:
+        class IntermittentBodyUpdateClient(FakeGitHubClient):
+            def __init__(self) -> None:
+                super().__init__()
+                self.fail_body_updates = 1
+                self.body_update_attempts = 0
+
+            def update_issue_body(self, *, issue_number: int, body: str) -> None:
+                self.body_update_attempts += 1
+                if self.fail_body_updates:
+                    self.fail_body_updates -= 1
+                    raise GitHubClientError("temporary GitHub failure")
+                super().update_issue_body(issue_number=issue_number, body=body)
+
+        github = IntermittentBodyUpdateClient()
+        self.portal.github = github
+        upload = self.portal.create_presigned_upload(
+            filename="recovery.png",
+            content_type="image/png",
+            size_bytes=128,
+            user_sub="sub-owner",
+        )
+
+        created = self.portal.create_request(
+            title="再試行テスト",
+            category_id="question",
+            answers={"target_feature": "画面", "question_detail": "同期を再試行"},
+            attachment_ids=[upload.attachment.attachment_id],
+            user_email="owner@example.com",
+            user_name="Owner",
+            user_sub="sub-owner",
+        )
+
+        self.assertEqual(created["request_id"], "req_101")
+        self.assertEqual(len(github.created_issues), 1)
+        pending = self.repo.get_request("req_101")
+        self.assertTrue(pending.github_body_sync_pending)
+
+        detail = self.portal.get_request_detail("req_101")
+
+        self.assertEqual(detail["request_id"], "req_101")
+        self.assertEqual(len(github.created_issues), 1)
+        self.assertEqual(github.body_update_attempts, 2)
+        self.assertFalse(self.repo.get_request("req_101").github_body_sync_pending)
+        self.assertIn("req_101", github.created_issues[0]["body"])
+        self.assertIn(upload.attachment.attachment_id, github.created_issues[0]["body"])
 
     def test_form_validation_rejects_missing_required_or_invalid_option(self) -> None:
         """[UT-03] 必須項目不足・不正選択肢に対するフォームバリデーション.

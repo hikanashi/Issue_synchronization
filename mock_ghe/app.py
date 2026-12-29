@@ -78,6 +78,11 @@ class CreateIssueReq(BaseModel):
     labels: list[str] = Field(default_factory=list)
 
 
+class UpdateIssueReq(BaseModel):
+    title: str | None = None
+    body: str | None = None
+
+
 class CreateCommentReq(BaseModel):
     body: str
 
@@ -85,6 +90,17 @@ class CreateCommentReq(BaseModel):
 @app.post("/repos/{owner}/{repo}/issues", status_code=201)
 def ghe_api_create_issue(owner: str, repo: str, req: CreateIssueReq) -> dict[str, Any]:
     issue = STORE.api_create_issue(req.title, req.body, req.labels)
+    return STORE.format_issue_payload(issue)
+
+
+@app.patch("/repos/{owner}/{repo}/issues/{issue_number}")
+def ghe_api_update_issue(
+    owner: str, repo: str, issue_number: int, req: UpdateIssueReq
+) -> dict[str, Any]:
+    try:
+        issue = STORE.api_update_issue(issue_number, title=req.title, body=req.body)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Issue not found") from exc
     return STORE.format_issue_payload(issue)
 
 

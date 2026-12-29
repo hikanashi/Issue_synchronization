@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import asdict
 from typing import Any
@@ -17,7 +18,7 @@ from app.domain import (
     utc_now_iso,
 )
 from app.repositories.store import PortalRepository
-from app.services.github_client import GitHubClient
+from app.services.github_client import GitHubClient, GitHubClientError
 from app.services.markdown_converter import (
     render_customer_markdown,
     render_github_customer_comment,
@@ -27,6 +28,7 @@ from app.services.markdown_converter import (
 from app.services.s3_attachments import AttachmentStorage, PresignedUpload
 
 ATTACHMENT_PLACEHOLDER_RE = re.compile(r"attachment://([A-Za-z0-9_-]+)")
+logger = logging.getLogger(__name__)
 
 
 class PortalService:
@@ -189,16 +191,57 @@ class PortalService:
             is_visible=True,
             attachments=attachments,
             comment_count=0,
+            github_body_sync_pending=True,
             created_at=now,
             updated_at=now,
         )
         self.repo.save_request(record)
+
         return self.get_request_detail(request_id)
+
+    def _retry_github_issue_body_sync(self, rec: CustomerRequestRecord) -> None:
+        if not rec.github_body_sync_pending:
+            return
+
+        category = self.config.get_category(rec.category_id)
+        if category is None:
+            raise RuntimeError(
+                f"Cannot retry GitHub issue body sync for unknown category {rec.category_id}"
+            )
+
+        body = render_github_issue_markdown(
+            request_id=rec.request_id,
+            category=category,
+            normalized_answers=rec.form_answers,
+            created_by_name=rec.created_by_name,
+            created_by_email=rec.created_by_email,
+            created_at=rec.created_at,
+            attachments=rec.attachments,
+            portal_base_url=self.portal_base_url,
+        )
+        try:
+            self.github.update_issue_body(
+                issue_number=rec.github_issue_number,
+                body=body,
+            )
+        except GitHubClientError:
+            logger.warning(
+                "GitHub issue body sync remains pending for request %s (issue #%s)",
+                rec.request_id,
+                rec.github_issue_number,
+                exc_info=True,
+            )
+            return
+
+        self.repo.set_request_body_sync_pending(rec.request_id, pending=False)
+        rec.github_body_sync_pending = False
 
     def get_request_detail(self, request_id: str) -> dict[str, Any]:
         rec = self.repo.get_request(request_id)
         if rec is None or not rec.is_visible:
             raise NotFoundError("指定された要望が見つかりません。")
+
+        self._retry_github_issue_body_sync(rec)
 
         comments = self.repo.list_comments(request_id)
         req_att_payload, req_url_map = self._resolve_attachments(rec.attachments)

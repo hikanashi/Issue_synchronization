@@ -26,6 +26,8 @@ class PortalRepository(Protocol):
         self, request_id: str, comment_count: int, updated_at: str
     ) -> None: ...
 
+    def set_request_body_sync_pending(self, request_id: str, pending: bool) -> None: ...
+
     def update_request_milestone(
         self,
         request_id: str,
@@ -107,6 +109,12 @@ class InMemoryRepository:
             return
         rec.comment_count = comment_count
         rec.updated_at = updated_at
+
+    def set_request_body_sync_pending(self, request_id: str, pending: bool) -> None:
+        rec = self._requests.get(request_id)
+        if rec is None:
+            return
+        rec.github_body_sync_pending = pending
 
     def update_request_milestone(
         self,
@@ -324,6 +332,24 @@ class DynamoDBRepository:
             if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
                 raise
 
+    def set_request_body_sync_pending(self, request_id: str, pending: bool) -> None:
+        from botocore.exceptions import ClientError
+
+        try:
+            self.requests_table.update_item(
+                Key={"request_id": request_id},
+                UpdateExpression="SET #body_sync_pending = :pending",
+                ConditionExpression="attribute_exists(#request_id)",
+                ExpressionAttributeNames={
+                    "#body_sync_pending": "github_body_sync_pending",
+                    "#request_id": "request_id",
+                },
+                ExpressionAttributeValues={":pending": pending},
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+
     def update_request_milestone(
         self,
         request_id: str,
@@ -499,10 +525,15 @@ class DynamoDBRepository:
         try:
             resp = self.requests_table.update_item(
                 Key={"request_id": f"att#{attachment_id}"},
-                UpdateExpression="SET consumed = :true",
+                UpdateExpression="SET #consumed = :true",
                 ConditionExpression=(
-                    "record_type = :rt AND owner_sub = :sub AND consumed = :false"
+                    "#record_type = :rt AND #owner_sub = :sub AND #consumed = :false"
                 ),
+                ExpressionAttributeNames={
+                    "#consumed": "consumed",
+                    "#record_type": "record_type",
+                    "#owner_sub": "owner_sub",
+                },
                 ExpressionAttributeValues={
                     ":true": True,
                     ":false": False,

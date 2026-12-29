@@ -259,6 +259,56 @@ class MockGheTestCase(unittest.TestCase):
         self.assertIn("Recent Deliveries", wh_html)
         self.assertIn("issues.opened", wh_html)
 
+    def test_portal_create_request_patches_real_request_id_into_ghe_issue_links(self) -> None:
+        config = load_portal_config(REPO_ROOT / "config")
+        repo = InMemoryRepository()
+        github = FakeGitHubClient()
+        attachments = InMemoryAttachmentService()
+        portal = PortalService(
+            portal_config=config,
+            repository=repo,
+            github_client=github,
+            attachment_storage=attachments,
+            portal_base_url="https://portal.example.com",
+        )
+
+        upload = portal.create_presigned_upload(
+            filename="screen.png",
+            content_type="image/png",
+            size_bytes=1234,
+            user_sub="sub-user",
+        )
+        att_id = upload.attachment.attachment_id
+        created = portal.create_request(
+            title="添付リンク修正テスト",
+            category_id="feature",
+            answers={
+                "background": "背景",
+                "proposal": "提案",
+                "priority": "中（業務効率化のため改善したい）",
+            },
+            attachment_ids=[att_id],
+            user_email="user@example.com",
+            user_name="テストユーザー",
+            user_sub="sub-user",
+        )
+        self.assertEqual(created["request_id"], "req_101")
+        gh_body = github.created_issues[0]["body"]
+        self.assertNotIn("id=pending", gh_body)
+        self.assertNotIn("portal-request-id: pending", gh_body)
+        self.assertIn("<!-- portal-request-id: req_101 -->", gh_body)
+        self.assertIn(
+            f"https://portal.example.com/requests?id=req_101#attachment-{att_id}",
+            gh_body,
+        )
+
+        store = core.MockGheStore()
+        api_iss = store.api_create_issue(title="初期", body="pending body", labels=["customer-portal"])
+        updated = store.api_update_issue(api_iss["number"], body="updated body")
+        self.assertEqual(updated["body"], "updated body")
+        with self.assertRaises(KeyError):
+            store.api_update_issue(99999, body="missing")
+
 
 class MockGheAsyncRouteTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_simulator_webhook_operations_run_off_event_loop(self) -> None:

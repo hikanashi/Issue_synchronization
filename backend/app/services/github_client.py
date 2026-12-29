@@ -36,6 +36,9 @@ class CreatedCommentResult:
     html_url: str
 
 
+class GitHubClientError(RuntimeError):
+    pass
+
 @dataclass(frozen=True)
 class DownloadedAsset:
     data: bytes
@@ -47,6 +50,8 @@ class GitHubClient(Protocol):
     def create_issue(
         self, *, title: str, body: str, labels: list[str]
     ) -> CreatedIssueResult: ...
+
+    def update_issue_body(self, *, issue_number: int, body: str) -> None: ...
 
     def create_issue_comment(
         self, *, issue_number: int, body: str
@@ -188,6 +193,26 @@ class GitHubAppClient:
             html_url=str(data.get("html_url", "")),
         )
 
+    def update_issue_body(self, *, issue_number: int, body: str) -> None:
+        import httpx
+
+        url = (
+            f"{self.api_base_url}/repos/{self.repo_owner}/{self.repo_name}"
+            f"/issues/{issue_number}"
+        )
+        try:
+            resp = httpx.patch(
+                url,
+                headers=self._headers(),
+                json={"body": body},
+                timeout=15.0,
+            )
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise GitHubClientError(
+                f"Failed to update GitHub issue #{issue_number} body"
+            ) from exc
+
     def create_issue_comment(
         self, *, issue_number: int, body: str
     ) -> CreatedCommentResult:
@@ -312,6 +337,12 @@ class FakeGitHubClient:
         return CreatedIssueResult(
             issue_number=num, html_url=f"https://github.example.com/org/repo/issues/{num}"
         )
+
+    def update_issue_body(self, *, issue_number: int, body: str) -> None:
+        for iss in self.created_issues:
+            if iss["number"] == issue_number:
+                iss["body"] = body
+                return
 
     def create_issue_comment(
         self, *, issue_number: int, body: str

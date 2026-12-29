@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from functools import lru_cache
+import logging
 from typing import Any, AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from mangum import Mangum
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 from app.auth import (
     AuthenticatedUser,
@@ -192,12 +196,45 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+class _CatchUnhandledExceptionMiddleware:
+    """Convert unhandled exceptions into JSON 500 inside CORSMiddleware."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        response_started = False
+
+        async def _send(message: dict[str, Any]) -> None:
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, _send)
+        except Exception as exc:
+            logger.exception("Unhandled error while processing request: %s", exc)
+            if response_started:
+                raise
+            resp = JSONResponse(
+                status_code=500,
+                content={"detail": "サーバー内部エラーが発生しました。"},
+            )
+            await resp(scope, receive, send)
+
+
 app = FastAPI(
     title="Customer Request & GitHub Issue Synchronization API",
     version="0.1.0",
     lifespan=lifespan,
 )
 
+# Register inside CORSMiddleware so unexpected 500 responses still carry CORS headers
+app.add_middleware(_CatchUnhandledExceptionMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_allow_origins,

@@ -64,6 +64,7 @@ class CustomerRequestRecord:
     milestone_due_on: str | None = None
     attachments: list[AttachmentMeta] = field(default_factory=list)
     comment_count: int = 0
+    github_body_sync_pending: bool = False
     created_at: str = field(default_factory=utc_now_iso)
     updated_at: str = field(default_factory=utc_now_iso)
 
@@ -94,6 +95,7 @@ class CustomerRequestRecord:
                 AttachmentMeta.from_dict(a) for a in (data.get("attachments") or [])
             ],
             comment_count=int(data.get("comment_count", 0)),
+            github_body_sync_pending=bool(data.get("github_body_sync_pending", False)),
             created_at=str(data.get("created_at", utc_now_iso())),
             updated_at=str(data.get("updated_at", utc_now_iso())),
         )
