@@ -174,8 +174,9 @@ class WebhookSyncService:
         rewritten = HTML_IMG_RE.sub(replace_html_img, rewritten)
         return rewritten, mirrored
 
-    def _upsert_milestone_from_payload(
-        self, ms_obj: dict[str, Any] | None
+    @staticmethod
+    def _extract_milestone_fields(
+        ms_obj: dict[str, Any] | None
     ) -> tuple[int | None, str | None, str | None]:
         if not ms_obj or ms_obj.get("number") is None:
             return None, None, None
@@ -183,9 +184,17 @@ class WebhookSyncService:
         title = str(ms_obj.get("title", ""))
         due_on = ms_obj.get("due_on")
         due_date = str(due_on)[:10] if due_on else None
+        return ms_id, title, due_date
+
+    def _upsert_milestone_from_payload(
+        self, ms_obj: dict[str, Any] | None
+    ) -> tuple[int | None, str | None, str | None]:
+        ms_id, title, due_date = self._extract_milestone_fields(ms_obj)
+        if ms_id is None or ms_obj is None:
+            return None, None, None
         record = MilestoneRecord(
             milestone_id=ms_id,
-            title=title,
+            title=title or "",
             description=str(ms_obj.get("description") or ""),
             state=str(ms_obj.get("state", "open")),
             due_on=due_date,
@@ -238,9 +247,11 @@ class WebhookSyncService:
         assert category is not None
         gh_state = str(issue.get("state", "open"))
         resolved_status = self.config.resolve_status_from_labels(labels, gh_state)
-        ms_id, ms_title, ms_due = self._upsert_milestone_from_payload(issue.get("milestone"))
 
         if existing is not None:
+            ms_id, ms_title, ms_due = self._upsert_milestone_from_payload(
+                issue.get("milestone")
+            )
             existing.title = str(issue.get("title", existing.title))
             existing.category_id = category.id
             existing.github_state = gh_state
@@ -273,6 +284,7 @@ class WebhookSyncService:
             return {"status": "ignored", "action": "ignored_portal_opened_pending"}
 
         # Agency-created issue on GHEC explicitly tagged with customer-portal + category:*
+        ms_id, ms_title, ms_due = self._extract_milestone_fields(issue.get("milestone"))
         raw_body = sanitize_agency_issue_body(issue.get("body"))
         rewritten_body, mirrored_atts = self._mirror_images_to_s3(raw_body)
         new_req_id = f"req_{issue_number}"
@@ -299,6 +311,8 @@ class WebhookSyncService:
             updated_at=now,
         )
         created = self.repo.create_request_if_absent(new_record)
+        if created:
+            self._upsert_milestone_from_payload(issue.get("milestone"))
         return {
             "status": "ok",
             "action": "imported_agency_issue" if created else "duplicate_agency_issue_ignored",
@@ -393,16 +407,22 @@ class WebhookSyncService:
 
         ms_id = int(ms["number"])
         now = utc_now_iso()
+        linked_requests = self.repo.list_visible_requests(
+            milestone_id=ms_id, consistent_read=True
+        )
         if action == "deleted":
             self.repo.delete_milestone(ms_id)
-            for req in self.repo.list_visible_requests(milestone_id=ms_id):
+            for req in linked_requests:
                 self.repo.update_request_milestone(
                     req.request_id, None, None, None, now
                 )
             return {"status": "ok", "action": "deleted_milestone"}
 
+        if not linked_requests:
+            return {"status": "ignored", "action": "ignored_unlinked_milestone"}
+
         _, title, due_date = self._upsert_milestone_from_payload(ms)
-        for req in self.repo.list_visible_requests(milestone_id=ms_id):
+        for req in linked_requests:
             self.repo.update_request_milestone(
                 req.request_id, ms_id, title, due_date, now
             )

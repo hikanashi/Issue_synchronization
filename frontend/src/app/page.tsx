@@ -20,43 +20,50 @@ function RequestListContent() {
   const [selectedMilestone, setSelectedMilestone] = useState<string>("");
   const [selectedStatus, setSelectedStatus] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>("");
   const [groupBy, setGroupBy] = useState<"none" | "milestone" | "category">("none");
 
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [milestoneError, setMilestoneError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
-  const activeAbortRef = useRef<AbortController | null>(null);
+  const milestoneSeqRef = useRef(0);
+  const activeRequestAbortRef = useRef<AbortController | null>(null);
+  const activeMilestoneAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setActiveCategory(selectedCategory);
   }, [selectedCategory]);
 
   useEffect(() => {
-    Promise.all([fetchCategories(), fetchMilestones()])
-      .then(([cats, ms]) => {
+    fetchCategories()
+      .then((cats) => {
         setCategories(cats);
-        setMilestones(ms);
+        setCategoryError(null);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : "マスタ情報の取得に失敗しました");
+        setCategoryError(
+          err instanceof Error ? err.message : "マスタ情報の取得に失敗しました"
+        );
       });
   }, []);
 
   const loadRequests = useCallback(async () => {
-    activeAbortRef.current?.abort();
+    activeRequestAbortRef.current?.abort();
     const controller = new AbortController();
-    activeAbortRef.current = controller;
+    activeRequestAbortRef.current = controller;
     const seq = ++requestSeqRef.current;
 
     setLoading(true);
-    setError(null);
+    setRequestError(null);
     try {
       const items = await fetchRequests(
         {
           category_id: selectedCategory || undefined,
           milestone: selectedMilestone || undefined,
           status: selectedStatus || undefined,
-          q: searchQuery.trim() || undefined,
+          q: debouncedSearchQuery || undefined,
         },
         controller.signal
       );
@@ -69,20 +76,86 @@ function RequestListContent() {
       ) {
         return;
       }
-      setError(err instanceof Error ? err.message : "要望一覧の取得に失敗しました");
+      setRequestError(
+        err instanceof Error ? err.message : "要望一覧の取得に失敗しました"
+      );
     } finally {
       if (seq === requestSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [selectedCategory, selectedMilestone, selectedStatus, searchQuery]);
+  }, [selectedCategory, selectedMilestone, selectedStatus, debouncedSearchQuery]);
+
+  const loadMilestones = useCallback(async () => {
+    activeMilestoneAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeMilestoneAbortRef.current = controller;
+    const seq = ++milestoneSeqRef.current;
+    try {
+      const items = await fetchMilestones(controller.signal);
+      if (seq !== milestoneSeqRef.current) return;
+      setMilestones(items);
+      setMilestoneError(null);
+      setSelectedMilestone((current) =>
+        current &&
+        current !== "unassigned" &&
+        !items.some((m) => String(m.milestone_id) === current)
+          ? ""
+          : current
+      );
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        seq !== milestoneSeqRef.current
+      ) {
+        return;
+      }
+      setMilestoneError(
+        err instanceof Error ? err.message : "マイルストーン一覧の取得に失敗しました"
+      );
+    }
+  }, []);
 
   useEffect(() => {
     void loadRequests();
     return () => {
-      activeAbortRef.current?.abort();
+      activeRequestAbortRef.current?.abort();
     };
   }, [loadRequests]);
+
+  useEffect(() => {
+    void loadMilestones();
+    return () => {
+      activeMilestoneAbortRef.current?.abort();
+    };
+  }, [loadMilestones]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(
+      () => setDebouncedSearchQuery(searchQuery.trim()),
+      250
+    );
+    return () => window.clearTimeout(timeout);
+  }, [searchQuery]);
+
+  const refreshData = useCallback(() => {
+    void loadRequests();
+    void loadMilestones();
+  }, [loadRequests, loadMilestones]);
+
+  useEffect(() => {
+    const handleRefresh = () => {
+      if (document.visibilityState === "visible") {
+        refreshData();
+      }
+    };
+    window.addEventListener("focus", handleRefresh);
+    document.addEventListener("visibilitychange", handleRefresh);
+    return () => {
+      window.removeEventListener("focus", handleRefresh);
+      document.removeEventListener("visibilitychange", handleRefresh);
+    };
+  }, [refreshData]);
 
   const groupedRequests = useMemo(() => {
     if (groupBy === "none") {
@@ -201,32 +274,41 @@ function RequestListContent() {
 
       {/* カテゴリタブ＆フィルタバー */}
       <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
-          <button
-            type="button"
-            onClick={() => setSelectedCategory("")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-              selectedCategory === ""
-                ? "bg-slate-900 text-white"
-                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-            }`}
-          >
-            すべてのカテゴリ
-          </button>
-          {categories.map((cat) => (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              key={cat.id}
               type="button"
-              onClick={() => setSelectedCategory(cat.id)}
+              onClick={() => setSelectedCategory("")}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                selectedCategory === cat.id
+                selectedCategory === ""
                   ? "bg-slate-900 text-white"
                   : "bg-slate-100 text-slate-700 hover:bg-slate-200"
               }`}
             >
-              {cat.name}
+              すべてのカテゴリ
             </button>
-          ))}
+            {categories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                  selectedCategory === cat.id
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {cat.name}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={refreshData}
+            className="text-xs text-blue-600 hover:underline shrink-0"
+          >
+            ↻ 最新状態に更新
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -280,9 +362,19 @@ function RequestListContent() {
         </div>
       </section>
 
-      {error && (
+      {categoryError && (
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-          {error}
+          {categoryError}
+        </div>
+      )}
+      {requestError && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+          {requestError}
+        </div>
+      )}
+      {milestoneError && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+          {milestoneError}
         </div>
       )}
 

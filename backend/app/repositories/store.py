@@ -47,6 +47,7 @@ class PortalRepository(Protocol):
         unassigned_milestone: bool = False,
         status: str | None = None,
         query: str | None = None,
+        consistent_read: bool = False,
     ) -> list[CustomerRequestRecord]: ...
 
     def save_comment(self, comment: CommentRecord) -> None: ...
@@ -140,6 +141,7 @@ class InMemoryRepository:
         unassigned_milestone: bool = False,
         status: str | None = None,
         query: str | None = None,
+        consistent_read: bool = False,
     ) -> list[CustomerRequestRecord]:
         results: list[CustomerRequestRecord] = []
         q_lower = query.strip().lower() if query else ""
@@ -391,9 +393,10 @@ class DynamoDBRepository:
         unassigned_milestone: bool = False,
         status: str | None = None,
         query: str | None = None,
+        consistent_read: bool = False,
     ) -> list[CustomerRequestRecord]:
         items: list[dict[str, Any]] = []
-        scan_kwargs: dict[str, Any] = {}
+        scan_kwargs: dict[str, Any] = {"ConsistentRead": consistent_read}
         while True:
             resp = self.requests_table.scan(**scan_kwargs)
             items.extend(resp.get("Items") or [])

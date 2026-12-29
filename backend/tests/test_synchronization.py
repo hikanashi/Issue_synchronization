@@ -16,8 +16,13 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.auth import extract_user_from_apigw_event, verify_origin_header
 from app.config import _minimal_yaml_load, load_portal_config
-from app.domain import NotFoundError, SignatureVerificationError, ValidationError
-from app.repositories.store import InMemoryRepository
+from app.domain import (
+    MilestoneRecord,
+    NotFoundError,
+    SignatureVerificationError,
+    ValidationError,
+)
+from app.repositories.store import DynamoDBRepository, InMemoryRepository
 from app.services.github_client import DownloadedAsset, FakeGitHubClient, GitHubAppClient
 from app.services.portal_service import PortalService
 from app.services.s3_attachments import InMemoryAttachmentService
@@ -809,6 +814,299 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             tiny_storage.store_bytes(
                 filename="big.png", content_type="image/png", data=b"12345"
             )
+
+    def test_milestones_only_exposed_when_linked_to_visible_requests(self) -> None:
+        ms_internal = {
+            "number": 99,
+            "title": "社内リファクタリング",
+            "description": "社内専用",
+            "state": "open",
+            "due_on": "2027-01-31T00:00:00Z",
+        }
+        ms_12 = {
+            "number": 12,
+            "title": "v1.4.0",
+            "description": "初期リリース",
+            "state": "open",
+            "due_on": "2027-02-28T00:00:00Z",
+        }
+        ms_12_edited = {
+            "number": 12,
+            "title": "v1.4.1（日程変更）",
+            "description": "更新後リリース",
+            "state": "open",
+            "due_on": "2027-03-15T00:00:00Z",
+        }
+        ms_13 = {
+            "number": 13,
+            "title": "v1.5.0",
+            "description": "次期リリース",
+            "state": "open",
+            "due_on": "2027-05-31T00:00:00Z",
+        }
+        ms_14 = {
+            "number": 14,
+            "title": "v1.6.0",
+            "description": "代理起票リリース",
+            "state": "open",
+            "due_on": "2027-07-31T00:00:00Z",
+        }
+        ms_15 = {
+            "number": 15,
+            "title": "v1.7.0（ポータルopened無視）",
+            "description": "未保存確認",
+            "state": "open",
+            "due_on": "2027-08-31T00:00:00Z",
+        }
+
+        res_created = self.webhook.handle_event(
+            "milestone", {"action": "created", "milestone": ms_internal}
+        )
+        res_edited = self.webhook.handle_event(
+            "milestone", {"action": "edited", "milestone": ms_internal}
+        )
+        self.assertEqual(res_created["action"], "ignored_unlinked_milestone")
+        self.assertEqual(res_edited["action"], "ignored_unlinked_milestone")
+        self.assertEqual(self.repo.list_milestones(), [])
+        self.assertEqual(self.portal.list_milestones(), [])
+
+        self.repo.save_milestone(
+            MilestoneRecord(
+                milestone_id=98,
+                title="残存社内マイルストーン",
+                state="open",
+                due_on="2027-01-15",
+            )
+        )
+        self.assertEqual(self.portal.list_milestones(), [])
+
+        r1 = self.portal.create_request(
+            title="要望1",
+            category_id="feature",
+            answers={
+                "background": "背景1",
+                "proposal": "提案1",
+                "priority": "高（業務遂行に大きな支障あり）",
+            },
+            attachment_ids=[],
+            user_email="a@customer.co.jp",
+            user_name="担当者A",
+            user_sub="sub-a",
+        )
+        r2 = self.portal.create_request(
+            title="要望2",
+            category_id="bug",
+            answers={
+                "screen": "画面2",
+                "steps": "手順2",
+                "expected_and_actual": "結果2",
+                "severity": "中・低（表示崩れや軽微な不具合）",
+            },
+            attachment_ids=[],
+            user_email="b@customer.co.jp",
+            user_name="担当者B",
+            user_sub="sub-b",
+        )
+        for issue_num, title in [(101, "要望1"), (102, "要望2")]:
+            self.webhook.handle_event(
+                "issues",
+                {
+                    "action": "milestoned",
+                    "issue": {
+                        "number": issue_num,
+                        "title": title,
+                        "state": "open",
+                        "labels": [
+                            {"name": "customer-portal"},
+                            {"name": "category:feature" if issue_num == 101 else "category:bug"},
+                        ],
+                        "milestone": ms_12,
+                    },
+                },
+            )
+        self.assertEqual(
+            [m["milestone_id"] for m in self.portal.list_milestones()], [12]
+        )
+
+        res_ms_edit = self.webhook.handle_event(
+            "milestone", {"action": "edited", "milestone": ms_12_edited}
+        )
+        self.assertEqual(res_ms_edit["action"], "synced_milestone:edited")
+        listed = self.portal.list_milestones()
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]["title"], "v1.4.1（日程変更）")
+        self.assertEqual(listed[0]["due_on"], "2027-03-15")
+        for rid in (r1["request_id"], r2["request_id"]):
+            detail = self.portal.get_request_detail(rid)
+            self.assertEqual(detail["milestone_title"], "v1.4.1（日程変更）")
+            self.assertEqual(detail["milestone_due_on"], "2027-03-15")
+
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "demilestoned",
+                "issue": {
+                    "number": 101,
+                    "title": "要望1",
+                    "state": "open",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:feature"},
+                    ],
+                    "milestone": None,
+                },
+            },
+        )
+        self.assertEqual(
+            [m["milestone_id"] for m in self.portal.list_milestones()], [12]
+        )
+
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "milestoned",
+                "issue": {
+                    "number": 102,
+                    "title": "要望2",
+                    "state": "open",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:bug"},
+                    ],
+                    "milestone": ms_13,
+                },
+            },
+        )
+        self.assertEqual(
+            [m["milestone_id"] for m in self.portal.list_milestones()], [13]
+        )
+        self.assertIn(12, [m.milestone_id for m in self.repo.list_milestones()])
+
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "unlabeled",
+                "issue": {
+                    "number": 102,
+                    "title": "要望2",
+                    "state": "open",
+                    "labels": [{"name": "category:bug"}],
+                    "milestone": ms_13,
+                },
+            },
+        )
+        self.assertEqual(self.portal.list_milestones(), [])
+        self.assertIn(13, [m.milestone_id for m in self.repo.list_milestones()])
+
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "labeled",
+                "issue": {
+                    "number": 102,
+                    "title": "要望2",
+                    "state": "open",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:bug"},
+                    ],
+                    "milestone": ms_13,
+                },
+            },
+        )
+        self.assertEqual(
+            [m["milestone_id"] for m in self.portal.list_milestones()], [13]
+        )
+
+        self.webhook.handle_event(
+            "issues",
+            {
+                "action": "deleted",
+                "issue": {
+                    "number": 102,
+                    "title": "要望2",
+                    "state": "closed",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:bug"},
+                    ],
+                    "milestone": ms_13,
+                },
+            },
+        )
+        self.assertEqual(self.portal.list_milestones(), [])
+        self.assertIn(13, [m.milestone_id for m in self.repo.list_milestones()])
+
+        res_portal_opened = self.webhook.handle_event(
+            "issues",
+            {
+                "action": "opened",
+                "issue": {
+                    "number": 199,
+                    "title": "ポータル起票直後",
+                    "body": "<!-- portal-origin: portal -->\n本文",
+                    "state": "open",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:feature"},
+                    ],
+                    "milestone": ms_15,
+                },
+            },
+        )
+        self.assertEqual(res_portal_opened["action"], "ignored_portal_opened_pending")
+        self.assertNotIn(
+            15, [m.milestone_id for m in self.repo.list_milestones()]
+        )
+
+        res_agency = self.webhook.handle_event(
+            "issues",
+            {
+                "action": "opened",
+                "issue": {
+                    "number": 200,
+                    "title": "代理起票要望",
+                    "body": "代理起票本文",
+                    "state": "open",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:question"},
+                    ],
+                    "milestone": ms_14,
+                },
+            },
+        )
+        self.assertEqual(res_agency["action"], "imported_agency_issue")
+        self.assertEqual(
+            [m["milestone_id"] for m in self.portal.list_milestones()], [14]
+        )
+
+    def test_dynamodb_visible_request_scan_can_be_strongly_consistent(self) -> None:
+        class FakeTable:
+            scan_kwargs: dict[str, object] | None = None
+
+            def scan(self, **kwargs: object) -> dict[str, object]:
+                self.scan_kwargs = kwargs
+                return {"Items": []}
+
+        class FakeDdbResource:
+            def __init__(self) -> None:
+                self.table = FakeTable()
+
+            def Table(self, _name: str) -> FakeTable:
+                return self.table
+
+        resource = FakeDdbResource()
+        repository = DynamoDBRepository(
+            requests_table_name="requests",
+            comments_table_name="comments",
+            milestones_table_name="milestones",
+            dynamodb_resource=resource,
+        )
+
+        repository.list_visible_requests(consistent_read=True)
+
+        self.assertEqual(resource.table.scan_kwargs, {"ConsistentRead": True})
 
 
 if __name__ == "__main__":

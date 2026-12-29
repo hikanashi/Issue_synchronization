@@ -1,6 +1,6 @@
 # 単体テストケース仕様書
 
-本ドキュメントは、[backend/tests/test_synchronization.py](../backend/tests/test_synchronization.py) に実装されているバックエンド単体テスト（全11メソッド）について、**テスト対象（何を）・条件（どんな条件で）・期待値（期待結果は何か）**をまとめた仕様書です。
+本ドキュメントは、[backend/tests/test_synchronization.py](../backend/tests/test_synchronization.py) に実装されているバックエンド単体テスト（全12メソッド）について、**テスト対象（何を）・条件（どんな条件で）・期待値（期待結果は何か）**をまとめた仕様書です。
 
 ## 実行方法とテスト前提
 
@@ -36,6 +36,7 @@ python3 -m unittest discover -s backend/tests -v
 | **UT-09** | `test_directory_category_ordering_and_duplicate_id_validation` | 分割カテゴリディレクトリの読み込み順制御・重複 ID 検知 | 一時ディレクトリに `portal.yaml` と `a_second.yaml`（`order: 20`）・`z_first.yaml`（`order: 10`）を配置して読み込み後、さらに `id: "first"` が重複する `dup.yaml` を追加して再読み込み | ファイル名順ではなく `order` 昇順で `["first", "second"]` に並ぶこと。重複 `id` 追加時は `ValueError` が送出されること |
 | **UT-10** | `test_origin_verify_header_and_webhook_repository_guard` | CloudFront オリジン検証ヘッダおよび Webhook リポジトリ一致検証（Fail-closed） | ① `X-Origin-Verify` の期待値が空・一致・未指定・不一致の各ケース<br/>② `expected_repo_full_name="org/target-repo"` 設定時に `repository` 欠落・他リポジトリ・対象リポジトリの `issues.opened` を受信 | ① 空設定は許可、一致のみ `True`、未指定・不一致は `False`<br/>② `repository` 欠落・他リポジトリは `ignored_mismatched_repository` で破棄され、対象リポジトリのみ処理されること |
 | **UT-11** | `test_attachment_authorization_and_marker_spoofing_and_visibility_race` | 添付 ID 認可・偽装マーカー防止・非表示化競合保護・画像ダウンロードホスト制限・サイズ/形式上限 | ① 未発行／他ユーザー／消費済み `attachment_id`<br/>② 既存マーカーをコピーした別 Issue 番号<br/>③ 顧客コメント投稿中に `unlabeled` 非表示化が発生<br/>④ 外部／HTTP 画像 URL<br/>⑤ 許可外 MIME／上限超過バイトの `store_bytes` | ① `ValidationError` 送出<br/>② 元要望は非表示化されない<br/>③ `is_visible=False` を維持しつつ `comment_count=1` に更新<br/>④ 外部・非 HTTPS は `False`<br/>⑤ `ValidationError` 送出 |
+| **UT-12** | `test_milestones_only_exposed_when_linked_to_visible_requests` | 公開中の顧客要望に紐づくマイルストーンのみの同期・表示・自動除外 | ① 未紐づけ `milestone.created` / `edited` Webhook<br/>② リポジトリ残存の未紐づけマイルストーン<br/>③ 2件の要望へ紐づけ・編集・片側解除・別マイルストーン付け替え<br/>④ 非表示化・再公開・削除<br/>⑤ ポータル起票 `opened` 無視・代理起票 `opened` | 公開中の顧客要望に1件以上紐づくマイルストーンのみ保存・返却され、紐づきが0件になった時点でキャッシュおよび表示対象から除外されること |
 
 ---
 
@@ -114,3 +115,15 @@ python3 -m unittest discover -s backend/tests -v
 | オリジン検証未指定／不一致 | `verify_origin_header(None, "cf-secret-123")` および `verify_origin_header("wrong-secret", "cf-secret-123")` | いずれも `False`（API 層で `403` 拒否） |
 | 別リポジトリの Webhook | `expected_repo_full_name="org/target-repo"`、`repository.full_name="other-org/other-repo"` | `action == "ignored_mismatched_repository"` |
 | 正規リポジトリの Webhook（大文字小文字吸収） | `expected_repo_full_name="org/target-repo"`、`repository.full_name="ORG/TARGET-REPO"` | `action == "imported_agency_issue"` |
+
+### UT-12: 公開中の顧客要望に紐づくマイルストーンのみの同期・表示・自動除外
+
+| サブケース | 条件・入力 | 期待値 |
+| :--- | :--- | :--- |
+| 未紐づけマイルストーン受信 | 顧客要望に未紐づけの #99 に対し `milestone.created` / `milestone.edited` を受信 | いずれも `action == "ignored_unlinked_milestone"`、リポジトリ・API ともに空 |
+| 残存キャッシュの除外 | リポジトリへ直接 #98（未紐づけ）を保存して `list_milestones()` を呼び出す | API 層でも除外され空配列が返却されること |
+| 2件紐づけと編集同期 | `r1`・`r2` に #12 を紐づけ後、#12 の `milestone.edited` を受信 | `synced_milestone:edited` となり、`list_milestones()` と `r1`・`r2` のタイトル・予定日が更新されること |
+| 片側解除 | `r1` を `issues.demilestoned` で解除（`r2` は #12 のまま） | `r2` が残っているため #12 が引き続き表示されること |
+| 別マイルストーンへ付け替え | `r2` を #12 から #13 へ変更 | #12 がキャッシュから削除されて非表示となり、#13 のみが表示されること |
+| 非表示化・再公開・削除 | `r2` を `unlabeled` → `labeled`（#13 付き）→ `deleted` | 非表示化・削除で #13 がキャッシュから削除され非表示となり、再公開で再び表示されること |
+| 新規 `opened` 時の制御 | ポータル起票直後 `opened`（#15 付き）と代理起票 `opened`（#14 付き） | 前者は `ignored_portal_opened_pending` で #15 未保存、後者は `imported_agency_issue` で #14 が表示されること |
