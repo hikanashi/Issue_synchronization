@@ -7,7 +7,9 @@ import hmac
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Event, Lock
 from unittest import mock
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -18,6 +20,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.auth import extract_user_from_apigw_event, verify_origin_header
 from app.config import _minimal_yaml_load, load_portal_config
 from app.domain import (
+    CustomerRequestRecord,
     MilestoneRecord,
     NotFoundError,
     SignatureVerificationError,
@@ -33,6 +36,32 @@ from app.services.github_client import (
 from app.services.portal_service import PortalService
 from app.services.s3_attachments import InMemoryAttachmentService
 from app.services.webhook_sync import WebhookSyncService, verify_github_signature
+
+
+class _InterleavingRepository(InMemoryRepository):
+    def __init__(self) -> None:
+        super().__init__()
+        self._initial_reads = Barrier(2)
+        self._read_lock = Lock()
+        self._read_count = 0
+        self._pr_saved = Event()
+
+    def get_request(self, request_id: str) -> CustomerRequestRecord | None:
+        record = super().get_request(request_id)
+        with self._read_lock:
+            wait_for_other_handler = self._read_count < 2
+            self._read_count += 1
+        if wait_for_other_handler:
+            self._initial_reads.wait(timeout=5)
+        return record
+
+    def save_request(self, record: CustomerRequestRecord) -> None:
+        if record.github_state == "closed" and record.merged_pr_number is None:
+            if not self._pr_saved.wait(timeout=5):
+                raise TimeoutError("PR webhook did not persist its update")
+        super().save_request(record)
+        if record.merged_pr_number is not None:
+            self._pr_saved.set()
 
 
 class IssueSynchronizationTestCase(unittest.TestCase):
@@ -1440,6 +1469,151 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertEqual(d2["status"], "released")
         self.assertFalse(d2["is_closed"])
         self.assertIsNone(d2["close_reason"])
+        self.assertIn(
+            r2["request_id"],
+            [item["request_id"] for item in self.portal.list_requests(status="active")],
+        )
+        self.assertNotIn(
+            r2["request_id"],
+            [item["request_id"] for item in self.portal.list_requests(status="closed_all")],
+        )
+        self.assertIn(
+            r2["request_id"],
+            [item["request_id"] for item in self.portal.list_requests(status="released")],
+        )
+
+    def test_legacy_closed_requests_without_release_evidence_are_not_planned(self) -> None:
+        for request_id, status in (
+            ("req_201", "in_review"),
+            ("req_202", "closed"),
+        ):
+            self.repo.save_request(
+                CustomerRequestRecord(
+                    request_id=request_id,
+                    title="Legacy closed request",
+                    category_id="feature",
+                    status=status,
+                    github_issue_number=int(request_id.removeprefix("req_")),
+                    github_state="closed",
+                    github_state_reason="completed",
+                    form_answers={},
+                    customer_markdown="",
+                    created_by_email="",
+                    created_by_name="",
+                    source="github",
+                )
+            )
+
+            detail = self.portal.get_request_detail(request_id)
+            self.assertEqual(detail["status"], "not_planned")
+            self.assertEqual(detail["status_label"], "完了（リリースなし）")
+            self.assertTrue(detail["is_closed"])
+
+        self.assertEqual(
+            {item["request_id"] for item in self.portal.list_requests(status="not_planned")},
+            {"req_201", "req_202"},
+        )
+        self.assertEqual(self.portal.list_requests(status="released"), [])
+
+    def test_issue_and_pull_request_webhooks_do_not_overwrite_each_other(self) -> None:
+        issue_number = 203
+        request_id = f"req_{issue_number}"
+        repository = _InterleavingRepository()
+        repository.save_request(
+            CustomerRequestRecord(
+                request_id=request_id,
+                title="Concurrent webhook request",
+                category_id="feature",
+                status="in_progress",
+                github_issue_number=issue_number,
+                github_state="open",
+                form_answers={},
+                customer_markdown="",
+                created_by_email="",
+                created_by_name="",
+                source="github",
+            )
+        )
+        webhook = WebhookSyncService(
+            portal_config=self.config,
+            repository=repository,
+            github_client=self.github,
+            attachment_storage=self.attachments,
+        )
+
+        issue_event = {
+            "action": "closed",
+            "issue": {
+                "number": issue_number,
+                "title": "Concurrent webhook request",
+                "state": "closed",
+                "state_reason": "completed",
+                "labels": [
+                    {"name": "customer-portal"},
+                    {"name": "category:feature"},
+                    {"name": "status:in-progress"},
+                ],
+            },
+        }
+        pull_request_event = {
+            "action": "closed",
+            "pull_request": {
+                "number": 17,
+                "merged": True,
+                "body": f"Fixes #{issue_number}",
+            },
+        }
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            issue_result = pool.submit(webhook.handle_event, "issues", issue_event)
+            pr_result = pool.submit(
+                webhook.handle_event, "pull_request", pull_request_event
+            )
+            issue_result.result(timeout=10)
+            pr_result.result(timeout=10)
+
+        saved = repository.get_request(request_id)
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved.merged_pr_number, 17)
+        self.assertEqual(saved.github_state, "closed")
+        self.assertEqual(saved.status, "released")
+
+    def test_pull_request_closing_keywords_are_read_from_body_only(self) -> None:
+        request_id = "req_204"
+        issue_number = 204
+        self.repo.save_request(
+            CustomerRequestRecord(
+                request_id=request_id,
+                title="Title-only closing keyword",
+                category_id="feature",
+                status="in_progress",
+                github_issue_number=issue_number,
+                github_state="open",
+                form_answers={},
+                customer_markdown="",
+                created_by_email="",
+                created_by_name="",
+                source="github",
+            )
+        )
+
+        self.webhook.handle_event(
+            "pull_request",
+            {
+                "action": "closed",
+                "pull_request": {
+                    "number": 18,
+                    "merged": True,
+                    "title": "Fixes #204",
+                    "body": "",
+                },
+            },
+        )
+
+        saved = self.repo.get_request(request_id)
+        self.assertIsNotNone(saved)
+        self.assertIsNone(saved.merged_pr_number)
+        self.assertEqual(saved.status, "in_progress")
 
 
 if __name__ == "__main__":
