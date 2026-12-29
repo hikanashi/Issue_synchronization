@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -308,6 +311,109 @@ class MockGheTestCase(unittest.TestCase):
         self.assertEqual(updated["body"], "updated body")
         with self.assertRaises(KeyError):
             store.api_update_issue(99999, body="missing")
+
+    def test_store_state_file_persists_across_restarts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_path = Path(tmpdir) / "mock_ghe_state.json"
+            s1 = core.MockGheStore(state_file=state_path)
+            self.assertTrue(state_path.exists())
+
+            ms = s1.sim_create_milestone(
+                title="v2.1.0", due_on="2027-09-30", description="永続化テスト"
+            )
+            iss = s1.api_create_issue(
+                title="永続化Issue",
+                body="初期本文",
+                labels=["customer-portal", "category:feature"],
+            )
+            s1.api_update_issue(iss["number"], body="更新後本文")
+            cmt = s1.api_create_comment(iss["number"], "コメント本文")
+            s1.record_webhook_log(
+                event_type="issues",
+                action="opened",
+                status="200",
+                response='{"status":"ok"}',
+            )
+
+            # Re-instantiate against same JSON state file (simulates container restart)
+            s2 = core.MockGheStore(state_file=state_path)
+            self.assertIn(ms["number"], s2.milestones)
+            self.assertEqual(s2.milestones[ms["number"]]["title"], "v2.1.0")
+            self.assertIn(iss["number"], s2.issues)
+            self.assertEqual(s2.issues[iss["number"]]["body"], "更新後本文")
+            self.assertEqual(len(s2.issues[iss["number"]]["comments"]), 1)
+            self.assertEqual(s2.issues[iss["number"]]["comments"][0]["id"], cmt["id"])
+            self.assertEqual(len(s2.webhook_logs), 1)
+            self.assertEqual(s2.next_ids["issue"], iss["number"] + 1)
+            self.assertEqual(s2.next_ids["comment"], cmt["id"] + 1)
+            self.assertEqual(s2.next_ids["milestone"], ms["number"] + 1)
+
+            # Next created issue continues numbering without colliding
+            iss_next = s2.api_create_issue(title="次Issue", body="", labels=[])
+            self.assertEqual(iss_next["number"], iss["number"] + 1)
+
+    def test_corrupt_state_does_not_restore_partially_loaded_issues(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_path = Path(tmpdir) / "mock_ghe_state.json"
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "issues": {
+                            "2": {
+                                "number": 2,
+                                "title": "Must not survive corrupt state",
+                                "body": "",
+                                "state": "open",
+                                "labels": [],
+                                "milestone": None,
+                                "author": "dev-engineer",
+                                "created_at": "2026-01-01T00:00:00+00:00",
+                                "comments": [],
+                            }
+                        },
+                        "next_ids": {"issue": "invalid"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            store = core.MockGheStore(state_file=state_path)
+
+            self.assertEqual(set(store.issues), {1})
+            self.assertEqual(store.next_ids["issue"], 2)
+            created = store.api_create_issue("New issue")
+            self.assertEqual(created["number"], 2)
+            self.assertNotEqual(
+                store.issues[2]["title"], "Must not survive corrupt state"
+            )
+
+    def test_concurrent_simulator_writes_preserve_state_and_dispatch_webhooks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_path = Path(tmpdir) / "mock_ghe_state.json"
+            events: list[tuple[str, dict[str, Any]]] = []
+
+            def dispatch(event_type: str, payload: dict[str, Any]) -> None:
+                events.append((event_type, payload))
+
+            store = core.MockGheStore(
+                state_file=state_path, webhook_dispatcher=dispatch
+            )
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                created = list(
+                    pool.map(
+                        lambda index: store.sim_create_issue(f"Concurrent {index}"),
+                        range(32),
+                    )
+                )
+
+            numbers = {issue["number"] for issue in created}
+            self.assertEqual(len(numbers), 32)
+            self.assertEqual(len(events), 32)
+            self.assertTrue(all(event == "issues" for event, _ in events))
+
+            restored = core.MockGheStore(state_file=state_path)
+            self.assertEqual(len(restored.issues), 33)
+            self.assertEqual(restored.next_ids["issue"], 34)
 
 
 class MockGheAsyncRouteTestCase(unittest.IsolatedAsyncioTestCase):

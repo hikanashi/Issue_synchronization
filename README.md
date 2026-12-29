@@ -48,7 +48,7 @@ docker compose up --build
    - 顧客ポータルの要望詳細画面を開くと、`/public` が除去された開発チームの返信と、RustFS（S3）へ自動複製された添付画像が表示されます。また、GHEC シミュレーター上でコメントの **Edit** から `/public` を外して更新すると、顧客ポータルから即座に取り消されます。
    - マイルストーンの作成・編集・クローズ・削除は **Milestones** タブから、Webhook 送信履歴の確認は **Webhooks** タブから行えます。
 
-停止する場合は `docker compose down` を実行してください。
+停止する場合は `docker compose down` を実行してください。DynamoDB Local（`dynamodb-data`）・RustFS（`rustfs-data`）・Mock GHEC（`mock-ghe-data`）のデータは Docker 名前付きボリュームに永続化されるため、再度 `docker compose up` してもデータは保持されます。全データを完全に初期化してやり直したい場合は `docker compose down -v` を実行してください。
 
 ---
 

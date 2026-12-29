@@ -6,7 +6,12 @@ services:
       WEBHOOK_TARGET_URL: http://backend:8000/webhooks/github
       WEBHOOK_SECRET: docker-local-webhook-secret
       MOCK_GHE_INTERNAL_URL: http://mock-ghe:8002
+      MOCK_GHE_STATE_FILE: /data/mock_ghe_state.json
     volumes:
       - ../mock_ghe:/app
+      - mock-ghe-data:/data
     ports:
       - "8002:8002"
+
+volumes:
+  mock-ghe-data:
