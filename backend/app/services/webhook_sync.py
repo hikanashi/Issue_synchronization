@@ -143,6 +143,28 @@ class WebhookSyncService:
         # 3. Secondary index fallback
         return self.repo.get_request_by_issue_number(issue_number)
 
+    def _apply_merged_pr_number(
+        self,
+        record: CustomerRequestRecord,
+        pr_number: int,
+        updated_at: str,
+    ) -> CustomerRequestRecord | None:
+        for attempt in range(self.REQUEST_UPDATE_ATTEMPTS):
+            if record.merged_pr_number is None or record.merged_pr_number < pr_number:
+                record.merged_pr_number = pr_number
+            if record.github_state == "closed":
+                record.status = "released"
+            record.updated_at = updated_at
+            if self.repo.save_request_if_version(record, record.revision):
+                return record
+            record = self.repo.get_request(record.request_id)
+            if record is None:
+                return None
+        raise RuntimeError(
+            f"Could not update request {record.request_id} after "
+            f"{self.REQUEST_UPDATE_ATTEMPTS} revision conflicts"
+        )
+
     def _mirror_images_to_s3(
         self, markdown_text: str
     ) -> tuple[str, list[AttachmentMeta]]:
@@ -256,6 +278,19 @@ class WebhookSyncService:
                 "request_id": existing.request_id,
             }
 
+        if existing is not None:
+            pending_pr_number = self.repo.get_pending_merged_pr_number(issue_number)
+            if pending_pr_number is not None:
+                existing = self._apply_merged_pr_number(existing, pending_pr_number, now)
+                if existing is None:
+                    return {"status": "ignored", "action": "request_removed_during_update"}
+                self.repo.delete_pending_merged_pr_number(issue_number, pending_pr_number)
+
+        pending_pr_number = (
+            self.repo.get_pending_merged_pr_number(issue_number)
+            if existing is None
+            else None
+        )
         assert category is not None
         gh_state = str(issue.get("state", "open"))
         raw_reason = issue.get("state_reason")
@@ -264,7 +299,10 @@ class WebhookSyncService:
             labels,
             gh_state,
             gh_state_reason,
-            bool(existing and existing.merged_pr_number),
+            bool(
+                (existing and existing.merged_pr_number)
+                or pending_pr_number is not None
+            ),
         )
 
         if existing is not None:
@@ -351,6 +389,7 @@ class WebhookSyncService:
             created_by_email="",
             created_by_name=self.developer_display_name,
             source="github",
+            merged_pr_number=pending_pr_number,
             is_visible=True,
             milestone_id=ms_id,
             milestone_title=ms_title,
@@ -363,6 +402,22 @@ class WebhookSyncService:
         created = self.repo.create_request_if_absent(new_record)
         if created:
             self._upsert_milestone_from_payload(issue.get("milestone"))
+            if pending_pr_number is not None:
+                self.repo.delete_pending_merged_pr_number(issue_number, pending_pr_number)
+            pending_after_create = self.repo.get_pending_merged_pr_number(issue_number)
+            if pending_after_create is not None:
+                created_record = self.repo.get_request(new_req_id)
+                if created_record is not None:
+                    updated_record = self._apply_merged_pr_number(
+                        created_record,
+                        pending_after_create,
+                        now,
+                    )
+                    if updated_record is not None:
+                        self.repo.delete_pending_merged_pr_number(
+                            issue_number,
+                            pending_after_create,
+                        )
         return {
             "status": "ok",
             "action": "imported_agency_issue" if created else "duplicate_agency_issue_ignored",
@@ -395,27 +450,17 @@ class WebhookSyncService:
         now = utc_now_iso()
         updated: list[str] = []
         for number in sorted(issue_numbers):
+            self.repo.save_pending_merged_pr_number(number, pr_number)
+            pending_pr_number = self.repo.get_pending_merged_pr_number(number)
+            if pending_pr_number is None:
+                continue
             rec = self._find_tracked_request(number, None)
             if rec is None:
                 continue
-            request_id = rec.request_id
-            for attempt in range(self.REQUEST_UPDATE_ATTEMPTS):
-                rec.merged_pr_number = pr_number
-                if rec.github_state == "closed":
-                    rec.status = "released"
-                rec.updated_at = now
-                if self.repo.save_request_if_version(rec, rec.revision):
-                    break
-                rec = self.repo.get_request(request_id)
-                if rec is None:
-                    break
-            else:
-                raise RuntimeError(
-                    f"Could not update request {request_id} after "
-                    f"{self.REQUEST_UPDATE_ATTEMPTS} revision conflicts"
-                )
-            if rec is not None:
-                updated.append(request_id)
+            updated_record = self._apply_merged_pr_number(rec, pending_pr_number, now)
+            if updated_record is not None:
+                self.repo.delete_pending_merged_pr_number(number, pending_pr_number)
+                updated.append(updated_record.request_id)
         return {"status": "ok", "action": "pull_request_merged", "updated": updated}
 
     def _handle_issue_comment_event(self, payload: dict[str, Any]) -> dict[str, Any]:

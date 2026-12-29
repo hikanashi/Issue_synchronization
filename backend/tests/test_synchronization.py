@@ -1640,6 +1640,122 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertEqual(saved.github_state, "closed")
         self.assertEqual(saved.status, "released")
 
+    def test_merge_webhook_before_agency_issue_import_preserves_release_status(self) -> None:
+        issue_number = 206
+        pr_result = self.webhook.handle_event(
+            "pull_request",
+            {
+                "action": "closed",
+                "repository": {"default_branch": "main"},
+                "pull_request": {
+                    "number": 21,
+                    "merged": True,
+                    "body": f"Fixes #{issue_number}",
+                    "base": {"ref": "main"},
+                },
+            },
+        )
+        self.assertEqual(pr_result["updated"], [])
+        self.assertEqual(
+            self.repo.get_pending_merged_pr_number(issue_number),
+            21,
+        )
+
+        issue_result = self.webhook.handle_event(
+            "issues",
+            {
+                "action": "closed",
+                "issue": {
+                    "number": issue_number,
+                    "title": "Merged before first issue webhook",
+                    "body": "Agency-created request",
+                    "state": "closed",
+                    "state_reason": "completed",
+                    "labels": [
+                        {"name": "customer-portal"},
+                        {"name": "category:feature"},
+                        {"name": "status:in-progress"},
+                    ],
+                },
+            },
+        )
+
+        imported = self.repo.get_request(f"req_{issue_number}")
+        self.assertEqual(issue_result["action"], "imported_agency_issue")
+        self.assertIsNotNone(imported)
+        self.assertEqual(imported.merged_pr_number, 21)
+        self.assertEqual(imported.status, "released")
+        self.assertIsNone(self.repo.get_pending_merged_pr_number(issue_number))
+
+    def test_in_memory_request_reads_copy_fields_and_revision_under_lock(self) -> None:
+        for read_request in (
+            lambda repository, issue_number: repository.get_request(
+                f"req_{issue_number}"
+            ),
+            lambda repository, issue_number: repository.get_request_by_issue_number(
+                issue_number
+            ),
+        ):
+            issue_number = 207
+            repository = InMemoryRepository()
+            repository.save_request(
+                CustomerRequestRecord(
+                    request_id=f"req_{issue_number}",
+                    title="Snapshot test",
+                    category_id="feature",
+                    status="open",
+                    github_issue_number=issue_number,
+                    github_state="open",
+                    form_answers={},
+                    customer_markdown="",
+                    created_by_email="",
+                    created_by_name="",
+                    source="github",
+                )
+            )
+            stored = repository._requests[f"req_{issue_number}"]
+            original_to_dict = stored.to_dict
+            snapshot_started = Event()
+            allow_snapshot_to_finish = Event()
+            writer_started = Event()
+            writer_finished = Event()
+
+            def interleaved_to_dict() -> dict[str, object]:
+                original_comment_count = stored.comment_count
+                snapshot_started.set()
+                if not allow_snapshot_to_finish.wait(timeout=5):
+                    raise TimeoutError("snapshot was not released")
+                data = original_to_dict()
+                data["comment_count"] = original_comment_count
+                return data
+
+            with mock.patch.object(stored, "to_dict", side_effect=interleaved_to_dict):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    reader = pool.submit(read_request, repository, issue_number)
+                    self.assertTrue(snapshot_started.wait(timeout=5))
+
+                    def update_comment_count() -> None:
+                        writer_started.set()
+                        repository.update_request_comment_count(
+                            f"req_{issue_number}",
+                            3,
+                            "2026-01-01T00:00:00Z",
+                        )
+                        writer_finished.set()
+
+                    writer = pool.submit(update_comment_count)
+                    self.assertTrue(writer_started.wait(timeout=5))
+                    completed_during_snapshot = writer_finished.wait(timeout=1)
+                    allow_snapshot_to_finish.set()
+                    snapshot = reader.result(timeout=5)
+                    writer.result(timeout=5)
+
+            self.assertFalse(completed_during_snapshot)
+            self.assertIsNotNone(snapshot)
+            self.assertEqual((snapshot.comment_count, snapshot.revision), (0, 0))
+            final = repository.get_request(f"req_{issue_number}")
+            self.assertEqual((final.comment_count, final.revision), (3, 1))
+
     def test_pull_request_closing_keywords_are_read_from_body_only(self) -> None:
         request_id = "req_204"
         issue_number = 204

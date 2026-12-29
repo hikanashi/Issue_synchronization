@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from threading import RLock
 from typing import Any, Protocol
 
@@ -47,6 +48,12 @@ class PortalRepository(Protocol):
     def get_request(self, request_id: str) -> CustomerRequestRecord | None: ...
 
     def get_request_by_issue_number(self, issue_number: int) -> CustomerRequestRecord | None: ...
+
+    def get_pending_merged_pr_number(self, issue_number: int) -> int | None: ...
+
+    def save_pending_merged_pr_number(self, issue_number: int, pr_number: int) -> None: ...
+
+    def delete_pending_merged_pr_number(self, issue_number: int, pr_number: int) -> None: ...
 
     def update_request_comment_count(
         self, request_id: str, comment_count: int, updated_at: str
@@ -105,6 +112,7 @@ class InMemoryRepository:
     def __init__(self) -> None:
         self._requests: dict[str, CustomerRequestRecord] = {}
         self._request_lock = RLock()
+        self._pending_merged_prs: dict[int, tuple[int, int]] = {}
         self._comments: dict[str, dict[str, CommentRecord]] = {}
         self._milestones: dict[int, MilestoneRecord] = {}
         self._issued_attachments: dict[str, IssuedAttachmentRecord] = {}
@@ -137,14 +145,47 @@ class InMemoryRepository:
             return True
 
     def get_request(self, request_id: str) -> CustomerRequestRecord | None:
-        rec = self._requests.get(request_id)
-        return CustomerRequestRecord.from_dict(rec.to_dict()) if rec else None
+        with self._request_lock:
+            rec = self._requests.get(request_id)
+            return CustomerRequestRecord.from_dict(rec.to_dict()) if rec else None
 
     def get_request_by_issue_number(self, issue_number: int) -> CustomerRequestRecord | None:
-        for rec in self._requests.values():
-            if rec.github_issue_number == issue_number:
-                return CustomerRequestRecord.from_dict(rec.to_dict())
-        return None
+        with self._request_lock:
+            for rec in self._requests.values():
+                if rec.github_issue_number == issue_number:
+                    return CustomerRequestRecord.from_dict(rec.to_dict())
+            return None
+
+    def get_pending_merged_pr_number(self, issue_number: int) -> int | None:
+        with self._request_lock:
+            pending = self._pending_merged_prs.get(issue_number)
+            if pending is None:
+                return None
+            pr_number, expires_at = pending
+            if expires_at <= int(time.time()):
+                del self._pending_merged_prs[issue_number]
+                return None
+            return pr_number
+
+    def save_pending_merged_pr_number(self, issue_number: int, pr_number: int) -> None:
+        with self._request_lock:
+            current = self._pending_merged_prs.get(issue_number)
+            now = int(time.time())
+            if current is None or current[1] <= now:
+                self._pending_merged_prs[issue_number] = (
+                    pr_number,
+                    now + 30 * 24 * 60 * 60,
+                )
+            elif current[0] <= pr_number:
+                self._pending_merged_prs[issue_number] = (
+                    pr_number,
+                    now + 30 * 24 * 60 * 60,
+                )
+
+    def delete_pending_merged_pr_number(self, issue_number: int, pr_number: int) -> None:
+        with self._request_lock:
+            if self.get_pending_merged_pr_number(issue_number) == pr_number:
+                del self._pending_merged_prs[issue_number]
 
     def update_request_comment_count(
         self, request_id: str, comment_count: int, updated_at: str
@@ -323,7 +364,7 @@ class DynamoDBRepository:
 
     @staticmethod
     def _is_request_item(item: dict[str, Any]) -> bool:
-        return item.get("record_type") != "issued_attachment"
+        return item.get("record_type") not in {"issued_attachment", "pending_merged_pr"}
 
     def save_request(self, record: CustomerRequestRecord) -> None:
         item = {k: v for k, v in record.to_dict().items() if v is not None}
@@ -380,6 +421,75 @@ class DynamoDBRepository:
         if not item or not self._is_request_item(item):
             return None
         return CustomerRequestRecord.from_dict(item)
+
+    @staticmethod
+    def _pending_merged_pr_key(issue_number: int) -> dict[str, str]:
+        return {"request_id": f"pending-merged-pr#{issue_number}"}
+
+    def get_pending_merged_pr_number(self, issue_number: int) -> int | None:
+        resp = self.requests_table.get_item(
+            Key=self._pending_merged_pr_key(issue_number),
+            ConsistentRead=True,
+        )
+        item = resp.get("Item")
+        if not item or item.get("record_type") != "pending_merged_pr":
+            return None
+        if int(item.get("expires_at", 0)) <= int(time.time()):
+            self.delete_pending_merged_pr_number(issue_number, int(item["merged_pr_number"]))
+            return None
+        return int(item["merged_pr_number"])
+
+    def save_pending_merged_pr_number(self, issue_number: int, pr_number: int) -> None:
+        from botocore.exceptions import ClientError
+
+        try:
+            self.requests_table.update_item(
+                Key=self._pending_merged_pr_key(issue_number),
+                UpdateExpression=(
+                    "SET #record_type = :record_type, #merged_pr_number = :pr, "
+                    "#expires_at = :expires_at"
+                ),
+                ConditionExpression=(
+                    "attribute_not_exists(#merged_pr_number) OR #merged_pr_number <= :pr "
+                    "OR #expires_at < :now"
+                ),
+                ExpressionAttributeNames={
+                    "#record_type": "record_type",
+                    "#merged_pr_number": "merged_pr_number",
+                    "#expires_at": "expires_at",
+                },
+                ExpressionAttributeValues={
+                    ":record_type": "pending_merged_pr",
+                    ":pr": pr_number,
+                    ":expires_at": int(time.time()) + 30 * 24 * 60 * 60,
+                    ":now": int(time.time()),
+                },
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+
+    def delete_pending_merged_pr_number(self, issue_number: int, pr_number: int) -> None:
+        from botocore.exceptions import ClientError
+
+        try:
+            self.requests_table.delete_item(
+                Key=self._pending_merged_pr_key(issue_number),
+                ConditionExpression=(
+                    "#record_type = :record_type AND #merged_pr_number = :pr"
+                ),
+                ExpressionAttributeNames={
+                    "#record_type": "record_type",
+                    "#merged_pr_number": "merged_pr_number",
+                },
+                ExpressionAttributeValues={
+                    ":record_type": "pending_merged_pr",
+                    ":pr": pr_number,
+                },
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
 
     def get_request_by_issue_number(self, issue_number: int) -> CustomerRequestRecord | None:
         from boto3.dynamodb.conditions import Key

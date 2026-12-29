@@ -25,6 +25,11 @@ resource "aws_dynamodb_table" "requests" {
     enabled = var.enable_dynamodb_pitr
   }
 
+  ttl {
+    attribute_name = "expires_at"
+    enabled        = true
+  }
+
   server_side_encryption {
     enabled = true
   }
