@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +26,8 @@ PLACEHOLDERS = {
 }
 REQUIRED = ("github_repo_owner", "github_repo_name")
 NAME_RE = re.compile(r"^[a-z0-9-]+$")
-ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(.*)$")
+ASSIGN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(.*)$")
+HEREDOC = re.compile(r"^\s*<<-?([A-Za-z_][A-Za-z0-9_]*)\s*(?:#.*)?$")
 
 
 def strip_comments(raw: str) -> str:
@@ -74,6 +77,10 @@ def bracket_depth(raw: str) -> int:
 
 
 def parse_value(raw: str) -> Any:
+    lines = raw.splitlines()
+    heredoc = HEREDOC.match(lines[0]) if lines else None
+    if heredoc:
+        return "\n".join(lines[1:-1])
     text = strip_comments(raw).strip()
     if text == "true":
         return True
@@ -98,9 +105,21 @@ def scan(text: str) -> tuple[list[str], dict[str, tuple[int, int, Any]]]:
         m = ASSIGN.match(lines[i])
         if m:
             key, raw, start = m.group(1), m.group(2), i
-            while bracket_depth(raw) > 0 and i + 1 < len(lines):
-                i += 1
-                raw += "\n" + lines[i]
+            heredoc = HEREDOC.match(raw)
+            if heredoc:
+                marker = heredoc.group(1)
+                end = next(
+                    (j for j in range(i + 1, len(lines)) if lines[j].strip() == marker),
+                    None,
+                )
+                if end is None:
+                    raise ValueError(f"{key}: heredoc terminator {marker} is missing")
+                raw = "\n".join([raw, *lines[start + 1 : end + 1]])
+                i = end
+            else:
+                while bracket_depth(raw) > 0 and i + 1 < len(lines):
+                    i += 1
+                    raw += "\n" + lines[i]
             items[key] = (start, i, parse_value(raw))
         i += 1
     return lines, items
@@ -118,6 +137,27 @@ def example_blocks(text: str) -> list[tuple[str, list[str], Any]]:
             j -= 1
         blocks.append((key, comments, value))
     return blocks
+
+
+def terraform_defaults(text: str) -> dict[str, Any]:
+    defaults: dict[str, Any] = {}
+    variable_blocks = re.finditer(
+        r'(?ms)^variable\s+"(?P<key>[A-Za-z_][A-Za-z0-9_]*)"\s*\{(?P<body>.*?)^\}',
+        text,
+    )
+    for block in variable_blocks:
+        lines = block.group("body").splitlines()
+        for i, line in enumerate(lines):
+            match = re.match(r"^\s*default\s*=\s*(.*)$", line)
+            if not match:
+                continue
+            raw = match.group(1)
+            while bracket_depth(raw) > 0 and i + 1 < len(lines):
+                i += 1
+                raw += "\n" + lines[i]
+            defaults[block.group("key")] = parse_value(raw)
+            break
+    return defaults
 
 
 def fmt(value: Any) -> str:
@@ -188,9 +228,10 @@ def classify(values: dict[str, Any], defaults: dict[str, Any], root: Path) -> li
     return rows
 
 
-def inspect(tfvars: Path, example: Path, root: Path) -> int:
+def inspect(tfvars: Path, example: Path, variables: Path, root: Path) -> int:
     blocks = example_blocks(example.read_text(encoding="utf-8"))
     defaults = {k: v for k, _c, v in blocks}
+    defaults.update(terraform_defaults(variables.read_text(encoding="utf-8")))
     if not tfvars.exists():
         print(f"[未作成] {tfvars} はまだありません。--init で {example.name} から作成できます。")
         print("必須項目: " + ", ".join(REQUIRED))
@@ -211,6 +252,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="terraform.tfvars の確認・設定ヘルパー")
     ap.add_argument("--tfvars", default="infrastructure/terraform.tfvars")
     ap.add_argument("--example", default="infrastructure/terraform.tfvars.example")
+    ap.add_argument("--variables", default="infrastructure/variables.tf")
     ap.add_argument("--inspect", action="store_true", help="内容を診断表示（既定）")
     ap.add_argument("--init", action="store_true", help="example から tfvars を新規作成")
     ap.add_argument("--force-reset", action="store_true", help="--init で既存ファイルを上書き")
@@ -220,19 +262,24 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="書き込まず変更内容のみ表示")
     args = ap.parse_args()
 
-    tfvars, example = Path(args.tfvars), Path(args.example)
+    tfvars, example, variables = Path(args.tfvars), Path(args.example), Path(args.variables)
     root = Path.cwd()
     if not example.is_file():
         print(f"Error: {example} が見つかりません", file=sys.stderr)
         return 1
+    if not variables.is_file():
+        print(f"Error: {variables} が見つかりません", file=sys.stderr)
+        return 1
 
     mutating = args.init or args.set or args.set_json or args.sync_missing_keys
     if not mutating:
-        return inspect(tfvars, example, root)
+        return inspect(tfvars, example, variables, root)
 
     ex_text = example.read_text(encoding="utf-8")
     blocks = example_blocks(ex_text)
-    defaults = {k: v for k, _c, v in blocks}
+    example_values = {k: v for k, _c, v in blocks}
+    terraform_values = terraform_defaults(variables.read_text(encoding="utf-8"))
+    defaults = {**example_values, **terraform_values}
 
     if args.init and tfvars.exists() and not args.force_reset:
         print(f"Error: {tfvars} は既に存在します（上書きは --force-reset）", file=sys.stderr)
@@ -246,7 +293,7 @@ def main() -> int:
             key, sep, text = entry.partition("=")
             if not sep or key not in defaults:
                 raise ValueError(f"不明な項目または形式不正: {entry.split('=')[0]}")
-            updates[key] = json.loads(text) if as_json else coerce(key, text, defaults[key])
+            updates[key] = json.loads(text) if as_json else coerce(key, text, example_values[key])
     except (ValueError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -269,9 +316,10 @@ def main() -> int:
             appended += [""] + comments + [f"{key} = {fmt(new)}"]
     if args.sync_missing_keys:
         for key, comments, value in blocks:
-            if key not in items and key not in updates:
-                appended += [""] + comments + [f"{key} = {fmt(value)}"]
-                changes.append(f"追記: {key} = {show(key, value)}")
+            if key not in items and key not in updates and key in terraform_values:
+                default = terraform_values[key]
+                appended += [""] + comments + [f"{key} = {fmt(default)}"]
+                changes.append(f"追記: {key} = {show(key, default)}")
     lines += appended
 
     for c in changes:
@@ -282,9 +330,14 @@ def main() -> int:
         print("(dry-run: ファイルは変更していません)")
         return 0
     tfvars.parent.mkdir(parents=True, exist_ok=True)
-    tmp = tfvars.with_suffix(tfvars.suffix + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    tmp.replace(tfvars)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{tfvars.name}.", suffix=".tmp", dir=tfvars.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        os.replace(tmp, tfvars)
+    finally:
+        tmp.unlink(missing_ok=True)
     print(f"更新しました: {tfvars}")
     return 0
 

@@ -90,7 +90,7 @@ cognito_additional_logout_urls = []
 # 【要設定】ポータル (/* および /api/*) へのアクセスを許可する送信元 IP / CIDR リスト。
 # ※ 例: ["203.0.113.10/32"] や ["203.0.113.0/24", "198.51.100.5/32"]
 # ※ 空配列 [] にすると一時的に IP 制限を無効化できます（初期疎通確認時など）。
-allowed_cidrs = ["203.0.113.10/32"]
+allowed_cidrs = []
 
 
 # -----------------------------------------------------------------------------
@@ -133,6 +133,9 @@ github_private_key = ""
 # ※ 空文字 "" のままにすれば Terraform が 64 文字のランダム文字列を自動生成し、
 #   SSM Parameter Store と GitHub App Webhook 設定の両方へ自動反映します。
 github_webhook_secret = ""
+
+# GitHub App 情報を未設定のまま AWS 基盤のみ初期作成する場合は、
+# 初回 terraform apply に -var='allow_unconfigured_github_parameters=true' を指定してください。
 
 # 【通常は空文字】GitHub App 認証情報を使わず、ラベル同期だけ PAT で行う場合のみ指定します。
 github_token = ""

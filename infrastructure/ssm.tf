@@ -1,6 +1,6 @@
 # SSM Parameter Store Standard (SecureString) を採用し、Secrets Managerの固定費($0.40/月×個数)をゼロ化
 # terraform.tfvars に GitHub App 認証情報を設定すると Terraform がそのまま実値を登録・更新します。
-# 未設定時は仮値 "CHANGE_ME" で初期化され、後から tfvars に記入して terraform apply すれば反映されます。
+# App 情報が未設定の場合は、初回 apply 時に明示許可を受けて仮値を登録し、後から tfvars の値へ移行します。
 
 resource "random_password" "github_webhook_secret" {
   length  = 64

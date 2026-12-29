@@ -153,6 +153,12 @@ variable "github_webhook_secret" {
   default     = ""
 }
 
+variable "allow_unconfigured_github_parameters" {
+  description = "GitHub App 情報が未設定の初回 apply で、未設定の SSM パラメーターを作成することを明示的に許可する"
+  type        = bool
+  default     = false
+}
+
 variable "github_token" {
   description = "任意: GitHub App認証情報を使わずラベル同期のみPATで実行する場合に指定（通常は空文字でOK）"
   type        = string

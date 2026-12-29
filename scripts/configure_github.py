@@ -237,9 +237,10 @@ def _verify_only(
         print(f"[OK] GitHub App Webhook イベント: {', '.join(REQUIRED_EVENTS)}")
     else:
         print(
-            f"[WARN] GitHub App で未購読の Webhook イベントがあります: {', '.join(missing_events)}",
+            f"[NG] GitHub App で必須 Webhook イベントが未購読です: {', '.join(missing_events)}",
             file=sys.stderr,
         )
+        failed = True
 
     inst_status, inst_data = _api_request(api_base, "GET", f"/repos/{repo}/installation", app_jwt)
     if inst_status == 404:
@@ -270,6 +271,17 @@ def _verify_only(
         return 1
 
     print(f"[OK] GitHub App Installation ID 一致: {detected_id} ({repo})")
+
+    installation_permissions = inst_data.get("permissions") or {}
+    if installation_permissions.get("issues") == "write":
+        print("[OK] Installation 権限: issues = write")
+    else:
+        print(
+            "[NG] Installation に issues: write が付与されていません。"
+            "GitHub App の権限変更を対象リポジトリへ適用してください。",
+            file=sys.stderr,
+        )
+        failed = True
 
     try:
         inst_token = _mint_installation_token(api_base, app_jwt, detected_id)

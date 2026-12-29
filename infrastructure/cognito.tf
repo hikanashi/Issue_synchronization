@@ -21,14 +21,22 @@ locals {
   )
 
   detected_pool_domain = (
-    !local.create_cognito_user_pool && data.aws_cognito_user_pool.existing[0].domain != null
-    ? trimspace(data.aws_cognito_user_pool.existing[0].domain)
-    : ""
+    local.create_cognito_user_pool
+    ? ""
+    : (
+      data.aws_cognito_user_pool.existing[0].domain != null
+      ? trimspace(data.aws_cognito_user_pool.existing[0].domain)
+      : ""
+    )
   )
   detected_pool_custom_domain = (
-    !local.create_cognito_user_pool && data.aws_cognito_user_pool.existing[0].custom_domain != null
-    ? trimspace(data.aws_cognito_user_pool.existing[0].custom_domain)
-    : ""
+    local.create_cognito_user_pool
+    ? ""
+    : (
+      data.aws_cognito_user_pool.existing[0].custom_domain != null
+      ? trimspace(data.aws_cognito_user_pool.existing[0].custom_domain)
+      : ""
+    )
   )
   explicit_cognito_domain_raw = trimsuffix(trimspace(var.existing_cognito_domain), "/")
   explicit_cognito_domain = (
@@ -118,8 +126,17 @@ resource "aws_cognito_user_pool_domain" "portal" {
 
   lifecycle {
     precondition {
-      condition     = local.detected_pool_domain == "" && local.detected_pool_custom_domain == ""
-      error_message = "指定された Cognito User Pool には既に Hosted UI ドメインが設定されています。既存環境保護のため create_cognito_domain_prefix は空文字 (\"\") にしてください（既存ドメインが自動検出されます）。"
+      condition = (
+        (
+          local.detected_pool_domain == "" &&
+          local.detected_pool_custom_domain == ""
+        ) ||
+        (
+          local.detected_pool_domain != "" &&
+          local.detected_pool_domain == local.effective_cognito_domain_prefix
+        )
+      )
+      error_message = "指定された Cognito User Pool には別の Hosted UI ドメインが設定されています。Terraform 管理中のプレフィックスは変更せず、設定済みの値を維持してください。"
     }
   }
 }

@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -78,6 +79,21 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def save_private_key(key_path: Path, pem: str, *, overwrite: bool) -> None:
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{key_path.name}.", dir=key_path.parent)
+    temp_path = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(pem)
+        if overwrite:
+            os.replace(temp_path, key_path)
+        else:
+            os.link(temp_path, key_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
 def main() -> int:
     args = parse_args()
 
@@ -93,7 +109,12 @@ def main() -> int:
         )
         return 1
 
-    web_host = args.web_host.strip().removeprefix("https://").removeprefix("http://").rstrip("/")
+    web_host = args.web_host.strip()
+    if web_host.startswith("https://"):
+        web_host = web_host[len("https://") :]
+    elif web_host.startswith("http://"):
+        web_host = web_host[len("http://") :]
+    web_host = web_host.rstrip("/")
     api_base = args.api_base.strip().rstrip("/") or f"https://api.{web_host}"
 
     if args.user:
@@ -106,7 +127,7 @@ def main() -> int:
     manifest = {
         "name": args.app_name,
         "url": args.portal_url,
-        "hook_attributes": {"url": args.webhook_url, "active": True},
+        "hook_attributes": {"url": args.webhook_url, "active": False},
         "redirect_url": redirect_url,
         "public": False,
         "default_permissions": {"issues": "write", "metadata": "read"},
@@ -171,11 +192,15 @@ def main() -> int:
                     print(f"Error: Manifest conversion failed (HTTP {exc.code}): {detail}", file=sys.stderr)
                     return
 
-                key_path.parent.mkdir(parents=True, exist_ok=True)
-                fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write(data["pem"])
-                os.chmod(key_path, 0o600)
+                try:
+                    save_private_key(key_path, data["pem"], overwrite=args.overwrite)
+                except FileExistsError:
+                    self.send_error(409, "Output key already exists")
+                    print(
+                        f"Error: {key_path} は既に存在するため秘密鍵を保存できませんでした。",
+                        file=sys.stderr,
+                    )
+                    return
 
                 print("=== GitHub App 作成完了 ===")
                 print(f'github_app_id           = "{data["id"]}"')

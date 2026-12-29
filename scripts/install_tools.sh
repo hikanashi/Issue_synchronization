@@ -15,6 +15,7 @@ FORCE_INSTALL=false
 TERRAFORM_MIN_VERSION="1.6.0"
 TERRAFORM_FALLBACK_VERSION="1.9.8"
 NODE_MIN_MAJOR="20"
+PYTHON_MIN_VERSION="3.8.0"
 GH_MIN_VERSION="2.55.0"
 
 TMP_DIR=""
@@ -160,7 +161,9 @@ python_is_ready() {
   if $FORCE_INSTALL || ! has_cmd python3 || ! check_pip; then
     return 1
   fi
-  return 0
+  local ver
+  ver="$(get_python_ver)"
+  [[ -n "$ver" ]] && version_ge "$ver" "$PYTHON_MIN_VERSION"
 }
 
 aws_arch_bundle() {
@@ -186,14 +189,15 @@ tf_arch() {
 }
 
 check_tools() {
-  local -a args=()
-  if [[ "$INSTALL_GH" != "true" ]]; then
-    args+=(--without-gh)
+  if [[ "$INSTALL_GH" != "true" && "$INSTALL_DOCKER" == "true" ]]; then
+    "$CHECK_SCRIPT" --without-gh --with-docker
+  elif [[ "$INSTALL_GH" != "true" ]]; then
+    "$CHECK_SCRIPT" --without-gh
+  elif [[ "$INSTALL_DOCKER" == "true" ]]; then
+    "$CHECK_SCRIPT" --with-docker
+  else
+    "$CHECK_SCRIPT"
   fi
-  if [[ "$INSTALL_DOCKER" == "true" ]]; then
-    args+=(--with-docker)
-  fi
-  "$CHECK_SCRIPT" "${args[@]}"
 }
 
 install_aws_cli_linux() {
@@ -279,8 +283,7 @@ install_linux_apt() {
     has_cmd openssl || missing_pkgs+=(openssl)
     has_cmd unzip || missing_pkgs+=(unzip)
     has_cmd gpg || missing_pkgs+=(gnupg)
-    has_cmd python3 || missing_pkgs+=(python3)
-    check_pip || missing_pkgs+=(python3-pip)
+    python_is_ready || missing_pkgs+=(python3 python3-pip)
     check_venv || missing_pkgs+=(python3-venv)
     [[ -d /etc/ssl/certs ]] || missing_pkgs+=(ca-certificates)
   fi
@@ -385,8 +388,7 @@ install_linux_rpm() {
     has_cmd jq || missing_pkgs+=(jq)
     has_cmd openssl || missing_pkgs+=(openssl)
     has_cmd unzip || missing_pkgs+=(unzip)
-    has_cmd python3 || missing_pkgs+=(python3)
-    check_pip || missing_pkgs+=(python3-pip)
+    python_is_ready || missing_pkgs+=(python3 python3-pip)
   fi
 
   if [[ "${#missing_pkgs[@]}" -eq 0 ]]; then
@@ -463,6 +465,8 @@ install_macos() {
   echo "[1/2] Homebrew で未導入・旧版のツールを確認/導入中..."
   local -a formulas=()
   local installed_node_formula=false
+  local installed_python_formula=false
+  local install_terraform_formula=false
 
   if aws_is_ready; then
     echo "[SKIP] aws CLI v2 ($(get_aws_ver)) は導入済みです"
@@ -472,12 +476,14 @@ install_macos() {
   if terraform_is_ready; then
     echo "[SKIP] terraform ($(get_terraform_ver)) は導入済みです"
   else
-    formulas+=(terraform)
+    formulas+=(hashicorp/tap/terraform)
+    install_terraform_formula=true
   fi
   if python_is_ready; then
     echo "[SKIP] python3 ($(get_python_ver)) / pip は導入済みです"
   else
     formulas+=(python@3.12)
+    installed_python_formula=true
   fi
   if node_is_ready; then
     echo "[SKIP] node (v$(get_node_ver)) / npm は導入済みです"
@@ -506,9 +512,20 @@ install_macos() {
 
   if [[ "${#formulas[@]}" -gt 0 ]]; then
     echo "[INSTALL] Homebrew formula を導入します: ${formulas[*]}"
+    if [[ "$install_terraform_formula" == "true" ]]; then
+      brew tap hashicorp/tap
+    fi
     brew install "${formulas[@]}"
   else
     echo "[SKIP] すべての Homebrew formula は導入済みです"
+  fi
+
+  if [[ "$installed_python_formula" == "true" ]]; then
+    local python_bin
+    python_bin="$(brew --prefix python@3.12)/bin"
+    export PATH="${python_bin}:$PATH"
+    echo "[INFO] 新しいシェルでも Python 3.12 を利用する場合は以下を ~/.zshrc 等に追加してください:"
+    echo "       export PATH=\"${python_bin}:\$PATH\""
   fi
 
   if [[ "$installed_node_formula" == "true" ]]; then

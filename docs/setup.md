@@ -108,7 +108,7 @@ aws sts get-caller-identity
 
 ## 1. GitHub App の初回作成・インストール（初回 1 回のみ）
 
-> 必須ラベルの作成と Webhook URL / Secret の設定は後の **`terraform apply` が自動で実行**します。ここでは GitHub App の作成と対象リポジトリへの Install のみ行います（作成時の Webhook URL は仮 URL のままで問題ありません）。
+> 必須ラベルと Webhook URL / Secret は後の **`terraform apply` が設定**します。作成時は Webhook を無効にし、初回 apply 後に GitHub App の設定画面で有効化してください。
 
 ### 1.1 CLI 環境変数の設定
 
@@ -128,87 +128,15 @@ GH_API_BASE="https://api.github.com"
 
 ### 1.2 方法 A（推奨・設定ミス防止）: GitHub App Manifest フローで作成
 
-権限（`Issues: Read and write`、`Metadata: Read-only`）と Webhook イベント（`issues`, `issue_comment`, `milestone`）を間違いなく設定した状態で App を作成し、秘密鍵 `private-key.pem` を自動保存します。
+権限（`Issues: Read and write`、`Metadata: Read-only`）と Webhook イベント（`issues`, `issue_comment`, `milestone`）を設定して App を作成します。Webhook は初期状態で無効にし、秘密鍵は `0600` で保存します。
 
 ```bash
-export APP_NAME="issue-sync-portal-app"
 export PRIVATE_KEY_PATH="$PWD/private-key.pem"
-
-python3 - <<'PY'
-import html, json, os, secrets, urllib.parse, urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
-
-org = os.environ["ORG"]
-web_host = os.environ["GH_WEB_HOST"]
-api_base = os.environ["GH_API_BASE"].rstrip("/")
-app_name = os.environ["APP_NAME"]
-key_path = Path(os.environ["PRIVATE_KEY_PATH"])
-
-manifest = {
-    "name": app_name,
-    "url": "https://example.com",
-    "hook_attributes": {"url": "https://example.com/webhooks/github", "active": True},
-    "redirect_url": "http://127.0.0.1:8787/callback",
-    "public": False,
-    "default_permissions": {"issues": "write", "metadata": "read"},
-    "default_events": ["issues", "issue_comment", "milestone"],
-}
-action_url = f"https://{web_host}/organizations/{org}/settings/apps/new"
-state = secrets.token_hex(16)
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_args):
-        pass
-
-    def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        if parsed.path == "/":
-            body = (
-                f'<!doctype html><meta charset="utf-8"><form method="post" action="{html.escape(action_url, quote=True)}">'
-                f'<input type="hidden" name="manifest" value="{html.escape(json.dumps(manifest), quote=True)}"/>'
-                f'<input type="hidden" name="state" value="{state}"/>'
-                f'<button type="submit">GitHub App「{html.escape(app_name)}」を自動作成する</button></form>'
-            ).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        if parsed.path == "/callback":
-            qs = urllib.parse.parse_qs(parsed.query)
-            if qs.get("state", [""])[0] != state:
-                self.send_error(400, "Invalid state")
-                return
-            code = qs["code"][0]
-            req = urllib.request.Request(
-                f"{api_base}/app-manifests/{code}/conversions",
-                method="POST",
-                headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
-            )
-            with urllib.request.urlopen(req) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            key_path.write_text(data["pem"], encoding="utf-8")
-            os.chmod(key_path, 0o600)
-            print("=== GitHub App 作成完了 ===")
-            print(f'github_app_id           = "{data["id"]}"')
-            print(f'github_private_key_path = "{key_path}"')
-            print(f"Install URL: {data['html_url']}/installations/new")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            self.wfile.write("作成完了しました。ターミナルに表示された Install URL を開き、対象リポジトリ1つへインストールしてください。".encode("utf-8"))
-            raise SystemExit(0)
-
-        self.send_error(404)
-
-print("ブラウザで http://127.0.0.1:8787 を開き、ボタンを押してください...")
-try:
-    HTTPServer(("127.0.0.1", 8787), Handler).serve_forever()
-except SystemExit:
-    pass
-PY
+python3 .github/skills/setup-environment/scripts/create_github_app_manifest.py \
+  --org "$ORG" \
+  --web-host "$GH_WEB_HOST" \
+  --api-base "$GH_API_BASE" \
+  --output-key "$PRIVATE_KEY_PATH"
 ```
 
 出力された **Install URL** を開き、**対象リポジトリ 1 つのみ**に限定して **Install App** を実行します（`github_installation_id` は次の `preflight_check.sh` が自動検出して表示するため、控え忘れても構いません）。
@@ -222,9 +150,10 @@ Organization Settings > Developer settings > **GitHub Apps** > **New GitHub App*
   - **Metadata**: `Read-only`（必須デフォルト）
 - **Subscribe to events (Webhook)**:
   - `Issues` / `Issue comment` / `Milestone`
-- **Webhook URL**: 作成時は仮URL（`https://example.com/webhooks/github`）で構いません。`terraform apply` 時に実際の API Gateway Webhook URL へ自動更新されます。
-- **Webhook Secret**: 作成時は仮値または空で構いません。`terraform apply` 時にランダムな 64 文字のシークレットが自動生成され、SSM と GitHub App の双方へ自動反映されます。
+- **Webhook URL**: 作成時は仮URL（`https://example.com/webhooks/github`）を指定し、Webhook を無効にします。`terraform apply` が実際の API Gateway URL を設定します。
+- **Webhook Secret**: 初回 `terraform apply` がランダムな 64 文字のシークレットを SSM と GitHub App に設定します。
 - 作成後、**Private Key (`.pem`)** をダウンロードし、対象リポジトリ 1 つのみに限定して **Install App** を実行します。
+- `terraform apply` 後に GitHub App の設定画面を開き、実 URL が設定されたことを確認して Webhook を有効にします。
 
 ---
 
@@ -235,8 +164,10 @@ Organization Settings > Developer settings > **GitHub Apps** > **New GitHub App*
 [terraform.tfvars.example](../infrastructure/terraform.tfvars.example) をコピーして編集します（全項目に日本語のコメント・確認方法が付いています）。
 
 ```bash
-cp infrastructure/terraform.tfvars.example infrastructure/terraform.tfvars
+python3 .github/skills/setup-environment/scripts/manage_tfvars.py --init
 ```
+
+`manage_tfvars.py --init` はファイルを `0600` で作成します。秘密値を記入した後も、この権限を維持してください。
 
 主に設定する項目は以下の通りです（`project_name`・`aws_region` はデフォルトのままで問題ありません）。
 
@@ -248,10 +179,11 @@ cp infrastructure/terraform.tfvars.example infrastructure/terraform.tfvars
 | `existing_cognito_domain` | **【空欄推奨】** 空文字 `""` にすると、既存 User Pool に設定済みの Cognito Hosted UI ドメインを自動検出（新規作成時は自動生成）します。 |
 | `create_cognito_domain_prefix` | 既存 User Pool に Hosted UI ドメインが**未設定**と `preflight_check.sh` で判定された場合、または新規 User Pool のドメイン名を指定したい場合のみ記入します（予約語 `aws`/`amazon`/`cognito` 不可）。 |
 | `cognito_allow_self_signup` | 新規 Cognito User Pool 作成時に自己サインアップを許可するか（デフォルト `false` = 管理者作成ユーザーのみログイン可能）。 |
-| `allowed_cidrs` | ポータルへアクセスを許可する送信元 IP / CIDR リスト（例: `["203.0.113.10/32"]`）。 |
+| `allowed_cidrs` | ポータルへアクセスを許可する送信元 IP / CIDR リスト（Terraform の既定値は `[]` で IP 制限は無効です）。 |
 | `github_repo_owner` / `github_repo_name` | **【必須】** 連携先 GHEC リポジトリの Organization 名とリポジトリ名。 |
 | `github_app_id` / `github_installation_id` / `github_private_key_path` | 指定すると SSM 登録・Webhook URL/Secret 更新・必須ラベル同期まで `terraform apply` が一括自動実行します。 |
 | `github_webhook_secret` | **【空欄推奨】** 空文字 `""` にすると 64 文字のランダムシークレットを自動生成します。 |
+| `allow_unconfigured_github_parameters` | App 情報を未設定で初回 apply する場合だけ、コマンドラインで明示的に `true` を指定します。 |
 
 #### 既存 Cognito User Pool ID と Hosted UI ドメイン URL の取得方法
 
@@ -314,6 +246,7 @@ cp infrastructure/terraform.tfvars.example infrastructure/terraform.tfvars
 
 - 既存 Cognito User Pool に Hosted UI ドメインが未設定の場合は、`create_cognito_domain_prefix` の設定案内が表示されます。
 - `github_app_id` と `github_private_key_path` を入力済みで `github_installation_id` が空欄の場合は、**検出された Installation ID が画面に表示されます**ので、そのまま `infrastructure/terraform.tfvars` に転記してください。
+- App 情報を設定せず AWS 基盤だけ初回作成する場合は、`./scripts/preflight_check.sh --allow-unconfigured-github-parameters` を使い、`terraform plan` と `terraform apply` の両方に `-var='allow_unconfigured_github_parameters=true'` を同じ初回だけ指定します。旧環境の SSM 値が存在しないことを確認してください。
 
 ### 2.3 `terraform apply` で一括デプロイ
 
@@ -328,7 +261,7 @@ terraform -chdir=infrastructure apply
 > - `api_base_url` は CloudFront の同一オリジン URL を返すため、API 直叩きは `X-Origin-Verify` ヘッダ検証で遮断されます。GHEC Webhook 用の `github_webhook_url` のみ API Gateway を直接指し、HMAC-SHA256 署名＋リポジトリ名一致検証で保護されます。
 > - `existing_cognito_client_id = ""` の場合、既存 User Pool には触れず、OAuth2 Authorization Code + PKCE 用の専用 SPA App Client（Secret なし）を 1 つ追加してコールバックURL（`https://<cloudfront-domain>/auth/callback/`）とログアウトURL（`https://<cloudfront-domain>/`）を自動登録します。
 > - 後から `backend/app/`, `config/`, `frontend/src/` を変更した場合も、`terraform -chdir=infrastructure apply` を再実行するだけで変更を自動検知して Lambda 再ビルド・ラベル同期・フロントエンド再配信が行われます。
-> - GitHub App を作成する前に AWS 基盤だけ先に立ち上げたい場合は、`github_app_id` / `github_installation_id` / `github_private_key_path` を空欄のまま `terraform apply` できます（GHEC 設定は自動スキップされ、後から記入して再 `apply` すれば反映されます）。
+> - GitHub App を作成する前に AWS 基盤だけ先に立ち上げる場合は、事前チェックと初回 apply の両方で `allow_unconfigured_github_parameters` を明示的に許可します。既存の SSM 認証情報を `CHANGE_ME` で上書きしないための確認です。
 
 ---
 
@@ -416,28 +349,11 @@ aws cognito-idp update-user-pool-client --region "$AWS_REGION" \
 rm -f /tmp/cognito_client_update.json
 ```
 
-### 3.4 SSM Parameter Store への手動登録
+### 3.4 SSM Parameter Store の認証情報
 
-```bash
-AWS_REGION="ap-northeast-1"
-SSM_JSON="$(terraform -chdir=infrastructure output -json ssm_parameter_names)"
+GitHub App の値は `terraform.tfvars` で管理し、Terraform が SSM Parameter Store へ登録します。`aws ssm put-parameter` で手動更新すると Terraform state と値がずれるため、この手順では登録しないでください。
 
-aws ssm put-parameter --region "$AWS_REGION" \
-  --name "$(echo "$SSM_JSON" | jq -r '.github_app_id')" \
-  --type SecureString --value "$GITHUB_APP_ID" --overwrite
-
-aws ssm put-parameter --region "$AWS_REGION" \
-  --name "$(echo "$SSM_JSON" | jq -r '.github_installation_id')" \
-  --type SecureString --value "$INSTALLATION_ID" --overwrite
-
-aws ssm put-parameter --region "$AWS_REGION" \
-  --name "$(echo "$SSM_JSON" | jq -r '.github_private_key')" \
-  --type SecureString --value "file://${PRIVATE_KEY_PATH}" --overwrite
-
-aws ssm put-parameter --region "$AWS_REGION" \
-  --name "$(echo "$SSM_JSON" | jq -r '.webhook_secret')" \
-  --type SecureString --value "$WEBHOOK_SECRET" --overwrite
-```
+旧手順で SSM に値を登録した環境は、次の apply 前に App ID、Installation ID、秘密鍵、Webhook Secret を `terraform.tfvars` に設定してください。値を移行できない場合は apply を止め、既存値を確認してから明示的に移行してください。
 
 ### 3.5 フロントエンドの手動ビルド・S3 配信・キャッシュ無効化
 
@@ -450,6 +366,8 @@ CLOUDFRONT_DISTRIBUTION_ID="$(terraform -chdir=infrastructure output -raw cloudf
 AWS_REGION="ap-northeast-1" \
 ./scripts/deploy_frontend.sh
 ```
+
+このスクリプトは新しい `_next/static` アセットを先に配信し、古いハッシュ付きアセットを 30 日間保持してから削除します。古い HTML を開いたままの利用者も、保持期間中は必要なチャンクを取得できます。
 
 ---
 

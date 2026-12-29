@@ -5,6 +5,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TFVARS_PATH="${ROOT_DIR}/infrastructure/terraform.tfvars"
+ALLOW_UNCONFIGURED_GITHUB_PARAMETERS=false
 
 usage() {
   cat <<'EOF'
@@ -12,6 +13,7 @@ Usage: ./scripts/preflight_check.sh [OPTIONS]
 
 Options:
   --tfvars PATH  検証する tfvars ファイルのパス（デフォルト: infrastructure/terraform.tfvars）
+  --allow-unconfigured-github-parameters  App 未設定の初回 apply を明示的に許可
   -h, --help     このヘルプを表示
 EOF
 }
@@ -25,6 +27,9 @@ while [[ $# -gt 0 ]]; do
       fi
       TFVARS_PATH="$2"
       shift
+      ;;
+    --allow-unconfigured-github-parameters)
+      ALLOW_UNCONFIGURED_GITHUB_PARAMETERS=true
       ;;
     -h|--help)
       usage
@@ -257,10 +262,10 @@ PY
 )"
 
 tf_check_exit=0
-python3 - "${PARSED_JSON}" <<'PY' || tf_check_exit=$?
-import json, re, sys
+python3 - 3<<<"$PARSED_JSON" <<'PY' || tf_check_exit=$?
+import json, os, re, sys
 
-vals = json.loads(sys.argv[1])
+vals = json.load(os.fdopen(3))
 failed = False
 
 project_name = str(vals.get("project_name", "issue-sync-portal")).strip()
@@ -342,11 +347,11 @@ echo
 get_tfvar() {
   local key="$1"
   local default_val="${2:-}"
-  python3 - "$PARSED_JSON" "$key" "$default_val" <<'PY'
-import json, sys
-vals = json.loads(sys.argv[1])
-key = sys.argv[2]
-default_val = sys.argv[3]
+  python3 - "$key" "$default_val" 3<<<"$PARSED_JSON" <<'PY'
+import json, os, sys
+vals = json.load(os.fdopen(3))
+key = sys.argv[1]
+default_val = sys.argv[2]
 v = vals.get(key, default_val)
 if isinstance(v, bool):
     print("true" if v else "false")
@@ -368,7 +373,38 @@ GH_REPO="$(get_tfvar github_repo_name)"
 GH_APP_ID="$(get_tfvar github_app_id)"
 GH_INST_ID="$(get_tfvar github_installation_id)"
 GH_KEY_PATH_RAW="$(get_tfvar github_private_key_path)"
+GH_KEY_PEM="$(get_tfvar github_private_key)"
 GH_TOKEN_VAL="$(get_tfvar github_token)"
+
+if [[ -n "$GH_APP_ID" || -n "$GH_INST_ID" || -n "$GH_KEY_PATH_RAW" || -n "$GH_KEY_PEM" ]]; then
+  if [[ -z "$GH_APP_ID" || -z "$GH_INST_ID" || ( -z "$GH_KEY_PATH_RAW" && -z "$GH_KEY_PEM" ) ]]; then
+    echo "[NG] GitHub App の ID・Installation ID・秘密鍵はすべて設定してください。"
+    failed=1
+  fi
+elif [[ "$ALLOW_UNCONFIGURED_GITHUB_PARAMETERS" == "true" ]]; then
+  echo "[WARN] App 未設定で初回 apply する明示的な許可を受け取りました。既存 SSM 値がないことを確認してください。"
+else
+  echo "[NG] GitHub App 情報が未設定です。初回 apply で未設定 SSM 値を作成する場合は --allow-unconfigured-github-parameters を指定してください。"
+  failed=1
+fi
+
+lookup_domain_owner_pool() {
+  local prefix="$1"
+  local result
+  if ! result="$(aws cognito-idp describe-user-pool-domain \
+    --region "$AWS_REGION" --domain "$prefix" --output json 2>/dev/null)"; then
+    echo "[NG] Cognito ドメイン \"${prefix}\" の所有者を AWS CLI で確認できませんでした。権限と通信状態を確認してください。" >&2
+    return 1
+  fi
+  if ! printf '%s' "$result" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+print((data.get("DomainDescription") or {}).get("UserPoolId", ""))
+'; then
+    echo "[NG] Cognito ドメイン \"${prefix}\" の応答を解析できませんでした。" >&2
+    return 1
+  fi
+}
 
 # ---------------------------------------------------------------------------
 # [4/5] 既存 Amazon Cognito User Pool・Hosted UI ドメインの事前確認
@@ -385,12 +421,14 @@ elif [[ -z "$POOL_ID" ]]; then
     failed=1
   fi
   if [[ -n "$CREATE_DOMAIN_PREFIX" ]]; then
-    dom_check="$(aws cognito-idp describe-user-pool-domain --region "$AWS_REGION" --domain "$CREATE_DOMAIN_PREFIX" --output json 2>/dev/null || echo '{}')"
-    owner_pool="$(python3 -c 'import json,sys; print((json.loads(sys.argv[1]).get("DomainDescription") or {}).get("UserPoolId",""))' "$dom_check")"
-    if [[ -z "$owner_pool" ]]; then
-      echo "[OK] create_cognito_domain_prefix = \"${CREATE_DOMAIN_PREFIX}\" は利用可能です。"
+    if owner_pool="$(lookup_domain_owner_pool "$CREATE_DOMAIN_PREFIX")"; then
+      if [[ -z "$owner_pool" ]]; then
+        echo "[OK] create_cognito_domain_prefix = \"${CREATE_DOMAIN_PREFIX}\" は利用可能です。"
+      else
+        echo "[NG] create_cognito_domain_prefix = \"${CREATE_DOMAIN_PREFIX}\" は User Pool (${owner_pool}) で使用中です。"
+        failed=1
+      fi
     else
-      echo "[NG] create_cognito_domain_prefix = \"${CREATE_DOMAIN_PREFIX}\" は別 User Pool (${owner_pool}) で使用中です。"
       failed=1
     fi
   fi
@@ -402,16 +440,18 @@ d = json.loads(sys.argv[1]).get("UserPool", {})
 region = sys.argv[2]
 domain = (d.get("Domain") or "").strip()
 custom_domain = (d.get("CustomDomain") or "").strip()
+prefix = (d.get("Domain") or "").strip()
 name = d.get("Name") or ""
 url = ""
 if custom_domain:
     url = custom_domain if custom_domain.startswith("https://") else f"https://{custom_domain}"
 elif domain:
     url = f"https://{domain}.auth.{region}.amazoncognito.com"
-print(json.dumps({"name": name, "domain": domain, "custom_domain": custom_domain, "url": url}, ensure_ascii=False))
+print(json.dumps({"name": name, "domain": prefix, "custom_domain": custom_domain, "url": url}, ensure_ascii=False))
 PY
 )"
     detected_url="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["url"])' "$pool_info")"
+    detected_domain_prefix="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["domain"])' "$pool_info")"
     pool_name="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["name"])' "$pool_info")"
     echo "[OK] Cognito User Pool 存在確認: ${POOL_ID} (${pool_name})"
 
@@ -420,19 +460,25 @@ PY
       if [[ -z "$EXPLICIT_DOMAIN" ]]; then
         echo "     -> existing_cognito_domain = \"\" のままで自動取得されます。"
       fi
-      if [[ -n "$CREATE_DOMAIN_PREFIX" ]]; then
-        echo "[WARN] 既に Hosted UI ドメインが設定されているため、create_cognito_domain_prefix は \"\" にしてください。"
+      if [[ -n "$CREATE_DOMAIN_PREFIX" && "$CREATE_DOMAIN_PREFIX" == "$detected_domain_prefix" ]]; then
+        echo "[OK] create_cognito_domain_prefix は同じ User Pool の既存プレフィックスです。Terraform 管理中なら値を維持してください。"
+      elif [[ -n "$CREATE_DOMAIN_PREFIX" ]]; then
+        echo "[NG] Hosted UI ドメインが既に設定されているため、別の create_cognito_domain_prefix は指定できません。"
         failed=1
+      elif [[ -n "$detected_domain_prefix" ]]; then
+        echo "     -> Terraform が管理するドメインなら、create_cognito_domain_prefix に既存プレフィックスを維持してください。"
       fi
     elif [[ -n "$CREATE_DOMAIN_PREFIX" ]]; then
-      dom_check="$(aws cognito-idp describe-user-pool-domain --region "$AWS_REGION" --domain "$CREATE_DOMAIN_PREFIX" --output json 2>/dev/null || echo '{}')"
-      owner_pool="$(python3 -c 'import json,sys; print((json.loads(sys.argv[1]).get("DomainDescription") or {}).get("UserPoolId",""))' "$dom_check")"
-      if [[ -z "$owner_pool" ]]; then
-        echo "[OK] 既存 User Pool に Hosted UI ドメインは未設定です。create_cognito_domain_prefix = \"${CREATE_DOMAIN_PREFIX}\" は利用可能で、terraform apply 時に新規作成されます。"
-      elif [[ "$owner_pool" == "$POOL_ID" ]]; then
-        echo "[OK] ドメインプレフィックス \"${CREATE_DOMAIN_PREFIX}\" は既にこの User Pool に紐づいています。"
+      if owner_pool="$(lookup_domain_owner_pool "$CREATE_DOMAIN_PREFIX")"; then
+        if [[ -z "$owner_pool" ]]; then
+          echo "[OK] 既存 User Pool に Hosted UI ドメインは未設定です。create_cognito_domain_prefix = \"${CREATE_DOMAIN_PREFIX}\" は利用可能で、terraform apply 時に新規作成されます。"
+        elif [[ "$owner_pool" == "$POOL_ID" ]]; then
+          echo "[OK] ドメインプレフィックス \"${CREATE_DOMAIN_PREFIX}\" は既にこの User Pool に紐づいています。"
+        else
+          echo "[NG] create_cognito_domain_prefix = \"${CREATE_DOMAIN_PREFIX}\" は別 User Pool (${owner_pool}) で使用中です。別のプレフィックスを指定してください。"
+          failed=1
+        fi
       else
-        echo "[NG] create_cognito_domain_prefix = \"${CREATE_DOMAIN_PREFIX}\" は別 User Pool (${owner_pool}) で使用中です。別のプレフィックスを指定してください。"
         failed=1
       fi
     else
@@ -446,10 +492,10 @@ PY
     if [[ -n "$CLIENT_ID" ]]; then
       if client_json="$(aws cognito-idp describe-user-pool-client --region "$AWS_REGION" --user-pool-id "$POOL_ID" --client-id "$CLIENT_ID" --output json 2>/dev/null)"; then
         client_exit=0
-        python3 - "$client_json" "$CLIENT_ID" <<'PY' || client_exit=$?
-import json, sys
-c = json.loads(sys.argv[1]).get("UserPoolClient", {})
-cid = sys.argv[2]
+        python3 - "$CLIENT_ID" 3<<<"$client_json" <<'PY' || client_exit=$?
+import json, os, sys
+c = json.load(os.fdopen(3)).get("UserPoolClient", {})
+cid = sys.argv[1]
 failed = False
 if c.get("ClientSecret"):
     print(f"[NG] 既存 App Client ({cid}) には ClientSecret が設定されています。SPA (PKCE) には Secret なしクライアントが必要です。existing_cognito_client_id = \"\" にして専用クライアントを自動作成してください。")
@@ -513,10 +559,10 @@ if [[ -n "$GH_KEY_PATH_RAW" && ! -f "$RESOLVED_KEY_PATH" ]]; then
   failed=1
 elif [[ -z "$GH_OWNER" || "$GH_OWNER" == "your-enterprise-org" || -z "$GH_REPO" || "$GH_REPO" == "your-system-repository" ]]; then
   echo "[SKIP] github_repo_owner / github_repo_name が未設定のため GitHub 疎通チェックをスキップしました。"
-elif [[ -z "$GH_APP_ID" && -z "$GH_KEY_PATH_RAW" && -z "$GH_TOKEN_VAL" ]]; then
+elif [[ -z "$GH_APP_ID" && -z "$GH_KEY_PATH_RAW" && -z "$GH_KEY_PEM" && -z "$GH_TOKEN_VAL" ]]; then
   echo "[WARN] GitHub App 認証情報 (github_app_id / github_installation_id / github_private_key_path) が未設定です。"
-  echo "       このまま terraform apply すると AWS 基盤のみ構築し、SSM シークレットは仮値 (CHANGE_ME) のまま・GHEC ラベル/Webhook 自動設定はスキップします。"
-  echo "       GitHub App 作成後に値を記入し、再度 terraform apply を実行すると自動反映されます。"
+  echo "       初回 apply で SSM の未設定値を作成する場合は、明示的な許可オプションを使用してください。"
+  echo "       GitHub App 作成後は tfvars に値を設定して apply してください。"
 else
   gh_exit=0
   GITHUB_API_BASE_URL="$GH_API_BASE" \
@@ -525,6 +571,7 @@ else
   GITHUB_APP_ID="$GH_APP_ID" \
   GITHUB_INSTALLATION_ID="$GH_INST_ID" \
   GITHUB_PRIVATE_KEY_PATH="$RESOLVED_KEY_PATH" \
+  GITHUB_PRIVATE_KEY="$GH_KEY_PEM" \
   GITHUB_TOKEN="$GH_TOKEN_VAL" \
   python3 "${ROOT_DIR}/scripts/configure_github.py" --verify-only || gh_exit=$?
   if [[ "$gh_exit" -ne 0 ]]; then

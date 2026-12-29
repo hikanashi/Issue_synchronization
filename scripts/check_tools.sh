@@ -10,6 +10,7 @@ QUIET=false
 
 TERRAFORM_MIN_VERSION="1.6.0"
 NODE_MIN_MAJOR="20"
+PYTHON_MIN_VERSION="3.8"
 PYTHON_REC_VERSION="3.12"
 GH_MIN_VERSION="2.55.0"
 
@@ -106,10 +107,15 @@ done
 
 if has_cmd python3; then
   py_ver="$(python3 --version 2>&1 | extract_semver)"
-  if [[ -n "$py_ver" ]] && version_ge "$py_ver" "$PYTHON_REC_VERSION"; then
-    log_line "OK   %-14s : %s\n" "python3" "Python ${py_ver}"
+  if [[ -n "$py_ver" ]] && version_ge "$py_ver" "$PYTHON_MIN_VERSION"; then
+    if version_ge "$py_ver" "$PYTHON_REC_VERSION"; then
+      log_line "OK   %-14s : %s\n" "python3" "Python ${py_ver}"
+    else
+      log_line "WARN %-14s : %s（推奨 >= %s）\n" "python3" "Python ${py_ver}" "$PYTHON_REC_VERSION"
+    fi
   else
-    log_line "WARN %-14s : %s（推奨 >= %s）\n" "python3" "Python ${py_ver:-unknown}" "$PYTHON_REC_VERSION"
+    log_line "OLD  %-14s : %s（必須: >= %s）\n" "python3" "Python ${py_ver:-unknown}" "$PYTHON_MIN_VERSION"
+    missing_required=1
   fi
 else
   log_line "MISS %-14s : 必須ツールが未導入です\n" "python3"

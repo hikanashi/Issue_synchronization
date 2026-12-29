@@ -15,29 +15,32 @@ locals {
   portal_config_files = sort(fileset("${path.module}/../config", "**"))
 
   lambda_source_hash = sha256(join("", concat(
-    [for f in local.backend_app_files : filesha256("${path.module}/../backend/app/${f}")],
-    [for f in local.portal_config_files : filesha256("${path.module}/../config/${f}")],
+    [for f in local.backend_app_files : "${f}:${filesha256("${path.module}/../backend/app/${f}")}"],
+    [for f in local.portal_config_files : "${f}:${filesha256("${path.module}/../config/${f}")}"],
     [
-      filesha256("${path.module}/../backend/requirements.txt"),
-      filesha256("${path.module}/../scripts/build_lambda_package.sh"),
+      "backend/requirements.txt:${filesha256("${path.module}/../backend/requirements.txt")}",
+      "scripts/build_lambda_package.sh:${filesha256("${path.module}/../scripts/build_lambda_package.sh")}",
     ],
   )))
   auto_lambda_zip_path = abspath("${path.module}/build/lambda-${substr(local.lambda_source_hash, 0, 12)}.zip")
 
   portal_config_hash = sha256(join("", [
-    for f in local.portal_config_files : filesha256("${path.module}/../config/${f}")
+    for f in local.portal_config_files : "${f}:${filesha256("${path.module}/../config/${f}")}"
   ]))
 
-  frontend_src_files = sort(fileset("${path.module}/../frontend/src", "**"))
+  frontend_src_files  = sort(fileset("${path.module}/../frontend/src", "**"))
+  frontend_lock_files = sort(fileset("${path.module}/../frontend", "package-lock.json"))
   frontend_source_hash = sha256(join("", concat(
-    [for f in local.frontend_src_files : filesha256("${path.module}/../frontend/src/${f}")],
+    [for f in local.frontend_src_files : "frontend/src/${f}:${filesha256("${path.module}/../frontend/src/${f}")}"],
+    [for f in local.frontend_lock_files : "frontend/${f}:${filesha256("${path.module}/../frontend/${f}")}"],
     [
-      filesha256("${path.module}/../frontend/package.json"),
-      filesha256("${path.module}/../frontend/next.config.ts"),
-      filesha256("${path.module}/../frontend/tailwind.config.ts"),
-      filesha256("${path.module}/../frontend/postcss.config.js"),
-      filesha256("${path.module}/../frontend/tsconfig.json"),
-      filesha256("${path.module}/../scripts/deploy_frontend.sh"),
+      "frontend/package.json:${filesha256("${path.module}/../frontend/package.json")}",
+      "frontend/next.config.ts:${filesha256("${path.module}/../frontend/next.config.ts")}",
+      "frontend/tailwind.config.ts:${filesha256("${path.module}/../frontend/tailwind.config.ts")}",
+      "frontend/postcss.config.js:${filesha256("${path.module}/../frontend/postcss.config.js")}",
+      "frontend/tsconfig.json:${filesha256("${path.module}/../frontend/tsconfig.json")}",
+      "scripts/deploy_frontend.sh:${filesha256("${path.module}/../scripts/deploy_frontend.sh")}",
+      "scripts/prune_frontend_assets.py:${filesha256("${path.module}/../scripts/prune_frontend_assets.py")}",
     ],
   )))
 
@@ -92,6 +95,11 @@ resource "terraform_data" "preflight_checks" {
     precondition {
       condition     = !local.has_any_github_app_input || local.has_all_github_app_input
       error_message = "GitHub App 連携情報（github_app_id / github_installation_id / github_private_key_path）の一部のみが設定されています。3つすべてを設定するか、すべて空欄にしてください（Installation ID が不明な場合は ./scripts/preflight_check.sh で自動取得できます）。"
+    }
+
+    precondition {
+      condition     = local.has_all_github_app_input || var.allow_unconfigured_github_parameters
+      error_message = "GitHub App 情報が未設定のままでは SSM の既存認証情報を上書きする可能性があります。新規の未設定パラメーターを作成する場合のみ、初回 apply で -var='allow_unconfigured_github_parameters=true' を指定してください。"
     }
   }
 }
