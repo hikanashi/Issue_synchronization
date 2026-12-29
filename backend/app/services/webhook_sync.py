@@ -237,6 +237,12 @@ class WebhookSyncService:
         self.repo.save_milestone(record)
         return ms_id, title, due_date
 
+    def _prune_milestone_if_unlinked(self, milestone_id: int) -> None:
+        if not self.repo.list_visible_requests(
+            milestone_id=milestone_id, consistent_read=True
+        ):
+            self.repo.delete_milestone(milestone_id)
+
     def _handle_issues_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action", ""))
         issue = payload.get("issue") or {}
@@ -272,6 +278,8 @@ class WebhookSyncService:
         # Hide tracked request whenever either whitelist label is missing or issue is deleted
         if existing is not None and (not is_eligible or action == "deleted"):
             self.repo.set_request_visibility(existing.request_id, False, now)
+            if existing.milestone_id is not None:
+                self._prune_milestone_if_unlinked(existing.milestone_id)
             return {
                 "status": "ok",
                 "action": "hidden_request",

@@ -1066,7 +1066,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         self.assertEqual(
             [m["milestone_id"] for m in self.portal.list_milestones()], [13]
         )
-        self.assertIn(12, [m.milestone_id for m in self.repo.list_milestones()])
+        self.assertNotIn(12, [m.milestone_id for m in self.repo.list_milestones()])
 
         self.webhook.handle_event(
             "issues",
@@ -1082,7 +1082,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(self.portal.list_milestones(), [])
-        self.assertIn(13, [m.milestone_id for m in self.repo.list_milestones()])
+        self.assertNotIn(13, [m.milestone_id for m in self.repo.list_milestones()])
 
         self.webhook.handle_event(
             "issues",
@@ -1121,7 +1121,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
             },
         )
         self.assertEqual(self.portal.list_milestones(), [])
-        self.assertIn(13, [m.milestone_id for m in self.repo.list_milestones()])
+        self.assertNotIn(13, [m.milestone_id for m in self.repo.list_milestones()])
 
         res_portal_opened = self.webhook.handle_event(
             "issues",
