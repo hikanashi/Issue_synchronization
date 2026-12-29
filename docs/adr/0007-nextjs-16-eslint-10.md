@@ -31,7 +31,7 @@ Next.js 16 では `next lint` が削除されたため、Next.js の更新とあ
 - Node.js 22.24.0 でビルドと型チェック、静的出力、lint を確認した。開発モードの認証とモック API を使い、更新前後の主要な画面操作を比較した。実際の Cognito 連携は確認していない。
 - lint はエラー 0 件、警告 8 件だった。6 件は `react-hooks/set-state-in-effect`、2 件は Cognito Hosted UI への遷移に使う `window.location.assign` に関する警告である。アプリケーションの動作を確認したうえで、コードの変更または警告の扱いを個別に検討する。
 - `eslint-plugin-import`、`eslint-plugin-jsx-a11y`、`eslint-plugin-react` は、ESLint 10 を peer dependency の対応範囲に含めていない。通常の `npm ci` は警告付きで成功したが、`strict-peer-deps` 有効時は失敗した。プラグインの対応状況を確認し、対応後に再検証する。
-- Node.js 20 と 22.18.0 より前の Node.js 22 は開発環境の対応対象外となる。Node.js の要件は依存関係を更新するときに再確認する。
+- Node.js 20 と 22.18.0 より前の Node.js 22 は対応対象外となる。開発とビルドで使用する Node.js は [ADR-0008](./0008-containerized-tooling.md) に従いコンテナで提供する。Node.js の要件は依存関係を更新するときに再確認する。
 
 ## 参考資料
 

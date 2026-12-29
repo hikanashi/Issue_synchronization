@@ -19,6 +19,8 @@ locals {
     [for f in local.portal_config_files : "${f}:${filesha256("${path.module}/../config/${f}")}"],
     [
       "backend/requirements.txt:${filesha256("${path.module}/../backend/requirements.txt")}",
+      "backend/Dockerfile.tools:${filesha256("${path.module}/../backend/Dockerfile.tools")}",
+      "mock_ghe/requirements.txt:${filesha256("${path.module}/../mock_ghe/requirements.txt")}",
       "scripts/build_lambda_package.sh:${filesha256("${path.module}/../scripts/build_lambda_package.sh")}",
     ],
   )))
@@ -35,6 +37,8 @@ locals {
     [for f in local.frontend_lock_files : "frontend/${f}:${filesha256("${path.module}/../frontend/${f}")}"],
     [
       "frontend/package.json:${filesha256("${path.module}/../frontend/package.json")}",
+      "backend/Dockerfile.tools:${filesha256("${path.module}/../backend/Dockerfile.tools")}",
+      "mock_ghe/requirements.txt:${filesha256("${path.module}/../mock_ghe/requirements.txt")}",
       "frontend/next.config.ts:${filesha256("${path.module}/../frontend/next.config.ts")}",
       "frontend/tailwind.config.ts:${filesha256("${path.module}/../frontend/tailwind.config.ts")}",
       "frontend/postcss.config.js:${filesha256("${path.module}/../frontend/postcss.config.js")}",

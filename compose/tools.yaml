@@ -1,0 +1,14 @@
+name: issue-sync-tools
+
+services:
+  tools:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.tools
+      additional_contexts:
+        mock_ghe: ../mock_ghe
+    working_dir: /workspace
+    environment:
+      HOME: /tmp
+    volumes:
+      - ..:/workspace

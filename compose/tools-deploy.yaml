@@ -1,0 +1,16 @@
+services:
+  tools:
+    environment:
+      HOME: /home/issue-sync
+      AWS_PROFILE: ${AWS_PROFILE:-default}
+    volumes:
+      - type: bind
+        source: ${HOME}/.issue-sync-tools
+        target: /home/issue-sync
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOME}/.aws
+        target: /home/issue-sync/.aws
+        bind:
+          create_host_path: false

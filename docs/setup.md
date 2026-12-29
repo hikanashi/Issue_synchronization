@@ -20,41 +20,42 @@
 
 ## 0. 前提コマンドと作業環境の構築
 
-デプロイおよび GHEC 側の初期設定をコマンドで実行するために必要なツールと環境構築手順です。
+デプロイおよび GHEC 側の初期設定はツールコンテナで実行します。
 
 ### 0.1 必要なコマンド・推奨バージョン一覧
 
-| コマンド | 推奨バージョン | 必須/任意 | 主な用途 |
-| :--- | :--- | :--- | :--- |
-| `aws` | AWS CLI v2 | 必須 | AWS SSO 認証、事前確認、S3 同期、CloudFront キャッシュ無効化 |
-| `terraform` | `>= 1.6.0` | 必須 | AWS 基盤構築＋ビルド・GHEC設定・フロントエンド配信の一括自動化（[versions.tf](../infrastructure/versions.tf) 準拠） |
-| `python3` / `pip` | `>= 3.12`（`python3 -m pip`） | 必須 | Lambda パッケージ作成、事前チェック、GitHub App Manifest / JWT 生成、ラベル自動同期 |
-| `node` / `npm` | `^22.18.0 \|\| >=24.0.0`（推奨 `22 LTS`） | 必須 | Next.js フロントエンドの静的ビルドと lint（[frontend/Dockerfile](../frontend/Dockerfile) 準拠） |
-| `curl`, `jq`, `openssl` | 最新安定版 | 必須 | GHEC REST API 呼び出し、JSON 加工・抽出、RS256 JWT 署名 |
-| `gh` | `>= 2.55` | 任意 | GitHub CLI での日常運用（`curl` を使う場合は不要） |
-| `docker` / `docker compose` | Compose v2 | 任意 | ローカル検証環境の起動（[README.md](../README.md) 参照） |
+ホストには Docker Engine、Docker Compose v2、ブラウザが必要です。Docker デーモンを起動し、現在のユーザーが接続できるようにしてください。
+
+| ツールコンテナ内のコマンド | バージョン | 主な用途 |
+| :--- | :--- | :--- |
+| `aws` | AWS CLI 2.27.49 | AWS SSO 認証、S3 同期、CloudFront キャッシュ無効化 |
+| `terraform` | 1.9.8 | AWS 基盤構築とデプロイの一括自動化 |
+| `python3` / `pip` | Python 3.12.12 | Lambda パッケージ作成、テスト、GitHub App 設定 |
+| `node` / `npm` | Node.js 22.24.0 | Next.js の静的ビルドと lint |
+| `curl`, `jq`, `openssl`, `gh` | [Dockerfile.tools](../backend/Dockerfile.tools) を参照 | GitHub API 操作など |
 
 > ESLint 10 では、Next.js の設定が使用する一部プラグインの peer dependency 警告が表示されます。通常の `npm ci` は成功しますが、`strict-peer-deps` を有効にすると失敗します。[Next.js の ESLint ドキュメント](https://nextjs.org/docs/app/api-reference/config/eslint)も参照してください。
 
-### 0.2 前提ツールのインストール（[install_tools.sh](../scripts/install_tools.sh)）
+### 0.2 ツールコンテナの起動
 
-OS ごとのツール導入・バージョン確認は同梱のシェルスクリプト（Linux: Ubuntu / Debian / WSL2 / Amazon Linux 2023 / RHEL / Fedora、macOS: Homebrew 対応）で一括実行できます。実行開始時および各ツール単位で導入有無・推奨バージョンを自動チェックし、すべて揃っていれば `sudo` を呼ばずに即座にスキップします（未導入・旧版のみインストールされます）。
+リポジトリのルートで、ホスト側から次を実行します。
 
 ```bash
-# 必須ツール一式＋ gh CLI を一括インストールし、最後にバージョン一覧を確認
 ./scripts/install_tools.sh
-
-# gh CLI を入れずに curl 運用のみにする場合
-./scripts/install_tools.sh --without-gh
-
-# ローカル検証用の Docker / Docker Compose v2 も一緒に導入する場合
-./scripts/install_tools.sh --with-docker
-
-# インストールを行わず、現在の導入状況・バージョンのみチェックする場合（内部で check_tools.sh を実行）
-./scripts/install_tools.sh --check
+mkdir -p "$HOME/.aws" "$HOME/.issue-sync-tools"
+docker compose -f compose/tools.yaml -f compose/tools-deploy.yaml run --rm \
+  --user "$(id -u):$(id -g)" -p 127.0.0.1:8787:8787 tools bash
 ```
 
-> 導入済みツールを強制的に再インストール・更新したい場合は `--force` オプションを付けて実行してください。macOS で `node@22` を導入した場合に表示される `PATH` 追加案内は `~/.zshrc` 等へ反映してください。
+以降のコマンドは、特に断りがなければこのコンテナ内で実行します。`exit` で終了します。ポート指定は 1.2 の GitHub App 作成に必要です。作成しない場合は `-p 127.0.0.1:8787:8787` を省略できます。
+
+ホストの `~/.aws` はコンテナ内の `/home/issue-sync/.aws` にマウントされます。SSO キャッシュはコンテナ終了後も保持されます。`~/.issue-sync-tools` は `gh` の設定などに使います。いずれにも認証情報が含まれるため、アクセス権を制限してください。
+
+リポジトリは `/workspace` にマウントされます。Terraform state とビルド成果物はホストのリポジトリに残ります。既存の `github_private_key_path` がホストのリポジトリ外を指す場合は、そのファイルを `docker compose run --volume` で読み取り専用マウントし、コンテナ内のパスを指定してください。ホストの絶対パスはコンテナ内ではそのまま使えません。
+
+外部の秘密鍵を使用する場合は、起動コマンドに `-v "$HOME/keys/private.pem:/run/secrets/github-app.pem:ro"` のように追加します。マウント元が存在することを先に確認し、`github_private_key_path` に `/run/secrets/github-app.pem` を設定します。
+
+フロントエンドのデプロイでは、ワークスペース内の `frontend/node_modules` を `npm ci` が再作成します。静的出力は `frontend/out` に生成されます。
 
 ### 0.3 AWS CLI の認証設定（`aws configure sso`）
 
@@ -62,9 +63,7 @@ OS ごとのツール導入・バージョン確認は同梱のシェルスク�
 
 ```bash
 # 1. 初回のみ SSO プロファイルを作成
-aws configure sso
-# ※ ブラウザを自動で開けない SSH / ヘッドレス環境の場合は --no-browser を付与:
-#    aws configure sso --no-browser
+aws configure sso --use-device-code --no-browser
 ```
 
 対話プロンプトでは以下を入力・選択します。
@@ -85,8 +84,7 @@ aws configure sso
 export AWS_PROFILE="<PROFILE_NAME>"
 
 # 3. 2回目以降・SSO セッション期限切れ時の再ログイン
-aws sso login --profile "$AWS_PROFILE"
-# （ヘッドレス環境の場合: aws sso login --no-browser --profile "$AWS_PROFILE"）
+aws sso login --use-device-code --no-browser --profile "$AWS_PROFILE"
 
 # 4. 認証状態と対象アカウントの確認
 aws sts get-caller-identity
@@ -96,15 +94,14 @@ aws sts get-caller-identity
 
 ### 0.4 導入・バージョンの一括確認（[check_tools.sh](../scripts/check_tools.sh)）
 
-必要なコマンドの導入有無と推奨バージョン充足状況だけを単独で確認する場合は、同梱のスクリプトを実行します（必須ツールが不足・旧版の場合は終了コード `1` を返します）。
+ツールコンテナ内で、コマンドの導入とバージョンを確認できます。
 
 ```bash
-./scripts/check_tools.sh                # 基本チェック（gh・docker compose は任意扱い）
-./scripts/check_tools.sh --require-gh   # gh CLI も必須条件として確認する場合
-./scripts/check_tools.sh --without-gh   # gh CLI のチェック表示を省略する場合
-./scripts/check_tools.sh --with-docker  # Docker / Docker Compose v2 も必須条件として確認する場合
-./scripts/check_tools.sh --quiet        # 出力を抑え、終了コードのみ判定する場合
+./scripts/check_tools.sh
+./scripts/check_tools.sh --require-gh
 ```
+
+ホストで同じスクリプトを実行した場合は Docker とデーモン接続を確認します。`./scripts/install_tools.sh --check` でも確認できます。`--with-docker` は従来の呼び出しとの互換用です。Docker は常に必要です。
 
 ---
 
@@ -138,8 +135,11 @@ python3 .github/skills/setup-environment/scripts/create_github_app_manifest.py \
   --org "$ORG" \
   --web-host "$GH_WEB_HOST" \
   --api-base "$GH_API_BASE" \
+  --bind 0.0.0.0 \
   --output-key "$PRIVATE_KEY_PATH"
 ```
+
+コンテナ内での待ち受けには `--bind 0.0.0.0` が必要です。同じ Docker ネットワーク上の他のコンテナからも接続できるため、信頼できないコンテナとネットワークを共有しないでください。ホストへの公開は 0.2 のとおり `127.0.0.1` に限定します。
 
 出力された **Install URL** を開き、**対象リポジトリ 1 つのみ**に限定して **Install App** を実行します（`github_installation_id` は次の `preflight_check.sh` が自動検出して表示するため、控え忘れても構いません）。
 

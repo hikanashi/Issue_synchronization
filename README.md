@@ -16,6 +16,8 @@ GitHub Enterprise Cloud（非公開リポジトリ）を外部へ公開するこ
 
 実環境のAWSやGHECに接続せず、ローカルPC上の `docker compose` だけで **顧客ポータル ⇔ FastAPI ⇔ DynamoDB Local / RustFS(S3) ⇔ GHEC開発者シミュレーター（署名付きWebhook連携）** の全機能を一気通貫でテストできます。
 
+ホストには Docker Engine と Docker Compose v2 が必要です。Node.js、Python、AWS CLI、Terraform はコンテナで実行します。
+
 ### 1. 起動コマンド
 
 ```bash
@@ -65,6 +67,8 @@ docker compose up --build
 │   ├── backend.yaml           # FastAPI バックエンド
 │   ├── dynamodb-local.yaml    # DynamoDB Local
 │   ├── frontend.yaml          # Next.js 顧客向けポータル
+│   ├── tools.yaml             # 開発・テスト・デプロイ用ツール
+│   ├── tools-deploy.yaml      # デプロイ時の認証情報のマウント
 │   ├── rustfs.yaml            # RustFS (ローカルS3互換ストレージ)
 │   └── mock-ghe.yaml          # GHEC 開発者側シミュレーター
 ├── config/
@@ -82,7 +86,7 @@ docker compose up --build
 │   ├── check_tools.sh           # 前提 CLI ツールの導入有無・バージョン一括確認スクリプト
 │   ├── configure_github.py      # GHEC 必須ラベル同期・GitHub App Webhook 自動設定・事前検証
 │   ├── deploy_frontend.sh       # Next.js ビルド・S3 同期・CloudFront キャッシュ無効化
-│   ├── install_tools.sh         # 前提 CLI ツール（AWS CLI/Terraform/Node/Python/gh 等）の導入スクリプト
+│   ├── install_tools.sh         # Docker の確認とツールイメージのビルド
 │   └── preflight_check.sh       # terraform apply 前の事前設定（AWS/Cognito/GitHub App）一括確認
 └── docs/
     ├── architecture.md        # 要件定義・詳細アーキテクチャ設計書
@@ -91,10 +95,12 @@ docker compose up --build
     └── adr/                   # Architecture Decision Records（意思決定記録）
 ```
 
-## 単体テストの実行（コンテナなしでも実行可能）
+## 単体テストの実行
 
 ```bash
-python3 -m unittest discover -s backend/tests -v
+docker compose -f compose/tools.yaml build tools
+docker compose -f compose/tools.yaml run --rm --user "$(id -u):$(id -g)" tools \
+  python3 -m unittest discover -s backend/tests -v
 ```
 
 各テストケースの対象・条件・期待値の一覧は [単体テストケース仕様書](./docs/test_cases.md) を参照してください。
