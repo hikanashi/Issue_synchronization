@@ -1,8 +1,7 @@
-"""Unit and integration tests for Mock GHEC core logic, Markdown renderer, and Light UI."""
-
 from __future__ import annotations
 
 import sys
+import threading
 import unittest
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,7 @@ REPO_ROOT = BACKEND_DIR.parent
 for p in (str(REPO_ROOT), str(BACKEND_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
+sys.path.append(str(REPO_ROOT / "mock_ghe"))
 
 from app.config import load_portal_config
 from app.repositories.store import InMemoryRepository
@@ -19,6 +19,7 @@ from app.services.github_client import DownloadedAsset, FakeGitHubClient
 from app.services.portal_service import PortalService
 from app.services.s3_attachments import InMemoryAttachmentService
 from app.services.webhook_sync import WebhookSyncService
+from mock_ghe import app as mock_app
 from mock_ghe import core, ui
 
 
@@ -57,6 +58,26 @@ class MockGheTestCase(unittest.TestCase):
         self.assertIn('href="https://example.com/docs"', rendered)
         self.assertIn("&lt;safe&gt;", rendered)
 
+    def test_markdown_renderer_does_not_expand_user_supplied_tokens(self) -> None:
+        rendered = ui.render_markdown(
+            "![\x00TOK1\x00](https://example.com/onerror=alert(1)//) "
+            "![safe](https://example.com/safe.png)"
+        )
+
+        self.assertNotIn('alt="<img', rendered)
+        self.assertEqual(rendered.count("<img"), 2)
+
+    def test_custom_label_badge_encodes_query_value(self) -> None:
+        store = core.MockGheStore()
+        issue = store.sim_create_issue(
+            "Custom label",
+            labels=["C++&infra"],
+        )
+
+        rendered = ui.render_issue_detail_page(store, issue["number"])
+
+        self.assertIn('href="/issues?label=C%2B%2B%26infra"', rendered)
+
     def test_store_operations_emit_expected_webhooks(self) -> None:
         events: list[tuple[str, dict[str, Any]]] = []
 
@@ -65,7 +86,6 @@ class MockGheTestCase(unittest.TestCase):
 
         store = core.MockGheStore(webhook_dispatcher=capture)
 
-        # Create issue
         iss = store.sim_create_issue(
             title="代理起票テスト",
             body="本文",
@@ -80,45 +100,37 @@ class MockGheTestCase(unittest.TestCase):
             events[-1][1]["issue"]["html_url"], f"http://localhost:8002/issues/{num}"
         )
 
-        # Edit issue
         store.sim_edit_issue(num, title="代理起票テスト更新", body="更新本文")
         self.assertEqual(events[-1][1]["action"], "edited")
 
-        # Sidebar: add label -> labeled
         store.sim_update_sidebar(
             num, labels=["customer-portal", "category:feature", "status:planned"], milestone_num=1
         )
         self.assertEqual(events[-1][1]["action"], "labeled")
 
-        # Sidebar: change milestone -> milestoned
         store.sim_update_sidebar(
             num, labels=["customer-portal", "category:feature", "status:planned"], milestone_num=2
         )
         self.assertEqual(events[-1][1]["action"], "milestoned")
 
-        # Sidebar: clear milestone -> demilestoned
         store.sim_update_sidebar(
             num, labels=["customer-portal", "category:feature", "status:planned"], milestone_num=None
         )
         self.assertEqual(events[-1][1]["action"], "demilestoned")
 
-        # Sidebar: remove portal label -> unlabeled
         store.sim_update_sidebar(num, labels=["category:feature"], milestone_num=None)
         self.assertEqual(events[-1][1]["action"], "unlabeled")
 
-        # Sidebar: restore portal label -> labeled
         store.sim_update_sidebar(
             num, labels=["customer-portal", "category:feature"], milestone_num=1
         )
         self.assertEqual(events[-1][1]["action"], "labeled")
 
-        # Close / reopen issue
         store.sim_set_issue_state(num, "closed")
         self.assertEqual(events[-1][1]["action"], "closed")
         store.sim_set_issue_state(num, "open")
         self.assertEqual(events[-1][1]["action"], "reopened")
 
-        # Comment create / edit / delete
         cmt = store.sim_create_comment(num, "/public 返信です", attach_sample_image=True)
         self.assertEqual(events[-1][0], "issue_comment")
         self.assertEqual(events[-1][1]["action"], "created")
@@ -130,7 +142,6 @@ class MockGheTestCase(unittest.TestCase):
         store.sim_delete_comment(num, cmt["id"])
         self.assertEqual(events[-1][1]["action"], "deleted")
 
-        # Milestone create / edit / close / delete
         ms = store.sim_create_milestone("v2.0.0", due_on="2027-06-30", description="メジャー")
         self.assertEqual((events[-1][0], events[-1][1]["action"]), ("milestone", "created"))
         ms_num = ms["number"]
@@ -148,7 +159,6 @@ class MockGheTestCase(unittest.TestCase):
         self.assertEqual((events[-1][0], events[-1][1]["action"]), ("milestone", "deleted"))
         self.assertIsNone(store.issues[num]["milestone"])
 
-        # Delete issue
         store.sim_delete_issue(num)
         self.assertEqual((events[-1][0], events[-1][1]["action"]), ("issues", "deleted"))
         self.assertNotIn(num, store.issues)
@@ -181,7 +191,6 @@ class MockGheTestCase(unittest.TestCase):
             webhook_dispatcher=lambda evt, payload: webhook.handle_event(evt, payload)
         )
 
-        # Agency-created portal issue appears in portal
         iss = store.sim_create_issue(
             title="CSV出力の項目追加",
             body="## 依頼内容\n\n出力列に更新日時を追加します。",
@@ -191,7 +200,6 @@ class MockGheTestCase(unittest.TestCase):
         req_id = f"req_{iss['number']}"
         self.assertEqual(len(portal.list_requests()), 1)
 
-        # Public comment with private image syncs and mirrors
         cmt = store.sim_create_comment(
             iss["number"],
             "/public 対応内容を添付します。",
@@ -201,11 +209,9 @@ class MockGheTestCase(unittest.TestCase):
         self.assertEqual(len(detail["comments"]), 1)
         self.assertEqual(len(detail["comments"][0]["attachments"]), 1)
 
-        # Editing comment to remove /public retracts it immediately
         store.sim_edit_comment(iss["number"], cmt["id"], "社内確認中のため取り下げ")
         self.assertEqual(portal.get_request_detail(req_id)["comments"], [])
 
-        # Removing customer-portal label hides request from portal
         store.sim_update_sidebar(iss["number"], labels=["category:feature"], milestone_num=1)
         self.assertEqual(portal.list_requests(), [])
 
@@ -252,6 +258,48 @@ class MockGheTestCase(unittest.TestCase):
         )
         self.assertIn("Recent Deliveries", wh_html)
         self.assertIn("issues.opened", wh_html)
+
+
+class MockGheAsyncRouteTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_simulator_webhook_operations_run_off_event_loop(self) -> None:
+        class FakeForm:
+            def get(self, _key: str, default: str = "") -> str:
+                return default
+
+            def getlist(self, _key: str) -> list[str]:
+                return []
+
+        class FakeRequest:
+            async def form(self) -> FakeForm:
+                return FakeForm()
+
+        class FakeStore:
+            def __init__(self) -> None:
+                self.thread_ids: list[int] = []
+
+            def sim_create_issue(
+                self, _title: str, _body: str, _labels: list[str], _milestone_num: int | None
+            ) -> dict[str, int]:
+                self.thread_ids.append(threading.get_ident())
+                return {"number": 42}
+
+            def sim_update_sidebar(
+                self, _issue_number: int, _labels: list[str], _milestone_num: int | None
+            ) -> None:
+                self.thread_ids.append(threading.get_ident())
+
+        store = FakeStore()
+        original_store = mock_app.STORE
+        loop_thread = threading.get_ident()
+        mock_app.STORE = store
+        try:
+            await mock_app.sim_create_issue(FakeRequest())
+            await mock_app.sim_update_sidebar(42, FakeRequest())
+        finally:
+            mock_app.STORE = original_store
+
+        self.assertEqual(len(store.thread_ids), 2)
+        self.assertTrue(all(thread_id != loop_thread for thread_id in store.thread_ids))
 
 
 if __name__ == "__main__":

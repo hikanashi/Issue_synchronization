@@ -1,12 +1,3 @@
-"""Local GitHub Enterprise Cloud (GHEC) Simulator for Docker Compose testing.
-
-Provides:
-1. GHEC-compatible REST API endpoints for Issue & Comment creation and private asset download.
-2. GitHub Light (Primer Light) styled Web UI (http://localhost:8002) with Issues list,
-   New issue, 2-column Issue detail (Markdown rendering, labels/milestone sidebar,
-   comment edit/delete), Milestones management, and Webhooks delivery logs.
-"""
-
 from __future__ import annotations
 
 import json
@@ -17,6 +8,7 @@ import httpx
 from fastapi import FastAPI, Form, Header, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 import core
 import ui
@@ -80,9 +72,6 @@ def _parse_optional_int(raw: str) -> int | None:
         return None
 
 
-# --- GHEC Compatible REST API (called by backend) ---
-
-
 class CreateIssueReq(BaseModel):
     title: str
     body: str = ""
@@ -130,11 +119,7 @@ def ghe_private_asset(
 
 @app.get("/sim/assets/{filename}")
 def sim_preview_asset(filename: str) -> Response:
-    """Browser-accessible preview image for the developer simulator UI."""
     return Response(content=core.SAMPLE_PNG_BYTES, media_type="image/png")
-
-
-# --- GitHub Light Web UI Routes ---
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -197,9 +182,6 @@ def webhooks_page() -> str:
     )
 
 
-# --- Interactive Simulator POST Actions ---
-
-
 @app.post("/sim/issues")
 async def sim_create_issue(request: Request) -> RedirectResponse:
     form = await request.form()
@@ -208,15 +190,14 @@ async def sim_create_issue(request: Request) -> RedirectResponse:
     milestone_num = _parse_optional_int(str(form.get("milestone_num", "")))
 
     labels = [str(v) for v in form.getlist("labels") if str(v).strip()]
-    # Backward compatibility with legacy form fields
     if str(form.get("is_customer_portal", "")) == "true":
         labels.append(core.PORTAL_LABEL)
     cat_label = str(form.get("category_label", "")).strip()
     if cat_label:
         labels.append(cat_label)
 
-    issue = STORE.sim_create_issue(
-        title=title, body=body, labels=labels, milestone_num=milestone_num
+    issue = await run_in_threadpool(
+        STORE.sim_create_issue, title, body, labels, milestone_num
     )
     return RedirectResponse(url=f"/issues/{issue['number']}", status_code=303)
 
@@ -240,7 +221,9 @@ async def sim_update_sidebar(issue_number: int, request: Request) -> RedirectRes
     labels = [str(v) for v in form.getlist("labels") if str(v).strip()]
     milestone_num = _parse_optional_int(str(form.get("milestone_num", "")))
     try:
-        STORE.sim_update_sidebar(issue_number, labels=labels, milestone_num=milestone_num)
+        await run_in_threadpool(
+            STORE.sim_update_sidebar, issue_number, labels, milestone_num
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Issue not found") from exc
     return RedirectResponse(url=f"/issues/{issue_number}", status_code=303)

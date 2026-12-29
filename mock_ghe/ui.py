@@ -1,9 +1,8 @@
-"""GitHub Primer Light HTML/CSS views and safe GFM Markdown renderer for Mock GHEC."""
-
 from __future__ import annotations
 
 import html
 import re
+import secrets
 from urllib.parse import urlencode
 
 try:
@@ -26,8 +25,6 @@ BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
 ITALIC_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
 
 PRIVATE_ASSET_RE = re.compile(r"/private-assets/([A-Za-z0-9._-]+)")
-
-# --- Octicon-style inline SVGs ---
 
 ICON_REPO = (
     '<svg viewBox="0 0 16 16" width="16" height="16" class="octicon" aria-hidden="true">'
@@ -85,9 +82,6 @@ ICON_CALENDAR = (
     "</svg>"
 )
 
-# --- Safe GFM Markdown renderer ---
-
-
 def _is_safe_url(url: str) -> bool:
     stripped = url.strip()
     lower = stripped.lower()
@@ -106,12 +100,12 @@ def _rewrite_preview_image_url(url: str) -> str:
 
 
 def _render_inline(raw_text: str) -> str:
-    tokens: list[str] = []
+    tokens: list[tuple[str, str]] = []
 
     def stash(html_fragment: str) -> str:
-        idx = len(tokens)
-        tokens.append(html_fragment)
-        return f"\x00TOK{idx}\x00"
+        token = f"\x00{secrets.token_hex(16)}\x00"
+        tokens.append((token, html_fragment))
+        return token
 
     def repl_code(match: re.Match[str]) -> str:
         return stash(f"<code>{html.escape(match.group(1))}</code>")
@@ -145,8 +139,8 @@ def _render_inline(raw_text: str) -> str:
     escaped = BOLD_RE.sub(r"<strong>\1</strong>", escaped)
     escaped = ITALIC_RE.sub(r"<em>\1</em>", escaped)
 
-    for idx, fragment in enumerate(tokens):
-        escaped = escaped.replace(f"\x00TOK{idx}\x00", fragment)
+    for token, fragment in tokens:
+        escaped = escaped.replace(token, fragment)
     return escaped
 
 
@@ -160,7 +154,6 @@ def _split_table_row(line: str) -> list[str]:
 
 
 def render_markdown(md_text: str | None) -> str:
-    """Safely render a GFM subset of Markdown into Primer Light HTML."""
     if not md_text:
         return '<p class="muted"><em>（本文なし）</em></p>'
 
@@ -178,7 +171,6 @@ def render_markdown(md_text: str | None) -> str:
             i += 1
             continue
 
-        # Fenced code block
         if stripped.startswith("```"):
             lang = stripped[3:].strip()
             code_lines: list[str] = []
@@ -194,13 +186,11 @@ def render_markdown(md_text: str | None) -> str:
             )
             continue
 
-        # Horizontal rule
         if HR_RE.match(stripped):
             out.append("<hr/>")
             i += 1
             continue
 
-        # Heading
         h_match = HEADING_RE.match(stripped)
         if h_match:
             level = len(h_match.group(1))
@@ -208,7 +198,6 @@ def render_markdown(md_text: str | None) -> str:
             i += 1
             continue
 
-        # GFM Table
         if "|" in stripped and i + 1 < n and TABLE_SEP_RE.match(lines[i + 1].strip()):
             headers = _split_table_row(stripped)
             i += 2
@@ -227,7 +216,6 @@ def render_markdown(md_text: str | None) -> str:
             )
             continue
 
-        # Blockquote
         if stripped.startswith(">"):
             quote_lines: list[str] = []
             while i < n and lines[i].strip().startswith(">"):
@@ -236,7 +224,6 @@ def render_markdown(md_text: str | None) -> str:
             out.append(f"<blockquote>{render_markdown(chr(10).join(quote_lines))}</blockquote>")
             continue
 
-        # Task list or unordered list
         if TASK_ITEM_RE.match(stripped) or UL_ITEM_RE.match(stripped):
             items: list[str] = []
             is_task_list = False
@@ -262,7 +249,6 @@ def render_markdown(md_text: str | None) -> str:
             out.append(f"<ul{cls}>{''.join(items)}</ul>")
             continue
 
-        # Ordered list
         if OL_ITEM_RE.match(stripped):
             items = []
             while i < n:
@@ -274,7 +260,6 @@ def render_markdown(md_text: str | None) -> str:
             out.append(f"<ol>{''.join(items)}</ol>")
             continue
 
-        # Paragraph
         para_lines: list[str] = []
         while i < n:
             cur = lines[i].strip()
@@ -295,9 +280,6 @@ def render_markdown(md_text: str | None) -> str:
         out.append(f"<p>{'<br/>'.join(para_lines)}</p>")
 
     return "\n".join(out) or '<p class="muted"><em>（本文なし）</em></p>'
-
-
-# --- Primer Light reusable components ---
 
 
 def render_label_badge(name: str, *, href: str = "") -> str:
@@ -385,7 +367,6 @@ def _page_shell(
     .muted {{ color: var(--fg-muted); }}
     .small {{ font-size: 12px; }}
 
-    /* Top GitHub Light repository header */
     .gh-header {{
       background: var(--bg-subtle);
       border-bottom: 1px solid var(--border-muted);
@@ -464,14 +445,12 @@ def _page_shell(
       border-radius: 999px;
     }}
 
-    /* Main container */
     .container {{
       max-width: 1280px;
       margin: 0 auto;
       padding: 20px 24px 48px;
     }}
 
-    /* Buttons */
     .btn {{
       display: inline-flex;
       align-items: center;
@@ -518,7 +497,6 @@ def _page_shell(
     }}
     .btn-link:hover {{ color: var(--accent-fg); background: var(--bg-inset); }}
 
-    /* Form controls */
     input[type="text"],
     input[type="search"],
     input[type="date"],
@@ -549,7 +527,6 @@ def _page_shell(
     }}
     textarea:focus {{ background: var(--bg-canvas); }}
 
-    /* Labels & badges */
     .label-badge {{
       display: inline-block;
       padding: 0 7px;
@@ -631,7 +608,6 @@ def _page_shell(
       font-weight: 500;
     }}
 
-    /* Box (GitHub list / card container) */
     .box {{
       background: var(--bg-canvas);
       border: 1px solid var(--border-default);
@@ -663,7 +639,6 @@ def _page_shell(
       color: var(--fg-muted);
     }}
 
-    /* Filter toolbar */
     .toolbar {{
       display: flex;
       justify-content: space-between;
@@ -717,7 +692,6 @@ def _page_shell(
     }}
     .state-tab:hover {{ text-decoration: none; color: var(--fg-default); }}
 
-    /* Issue list row */
     .issue-row-main {{ flex: 1; min-width: 0; }}
     .issue-row-title {{
       font-size: 15px;
@@ -755,7 +729,6 @@ def _page_shell(
       white-space: nowrap;
     }}
 
-    /* Issue detail 2-column layout */
     .detail-header {{
       border-bottom: 1px solid var(--border-muted);
       padding-bottom: 16px;
@@ -800,7 +773,6 @@ def _page_shell(
       .two-col-layout {{ grid-template-columns: 1fr; }}
     }}
 
-    /* Timeline & comment cards */
     .timeline {{
       position: relative;
       display: flex;
@@ -879,7 +851,6 @@ def _page_shell(
       margin-left: 52px;
     }}
 
-    /* Markdown typography (Primer Light) */
     .md-body {{ font-size: 14px; line-height: 1.6; word-wrap: break-word; }}
     .md-body > *:first-child {{ margin-top: 0; }}
     .md-body > *:last-child {{ margin-bottom: 0; }}
@@ -951,7 +922,6 @@ def _page_shell(
       display: block;
     }}
 
-    /* Composer (Write / Preview tabs) */
     .composer-tabs {{
       display: flex;
       justify-content: space-between;
@@ -1006,7 +976,6 @@ def _page_shell(
     }}
     .inline-edit-panel.open {{ display: block; }}
 
-    /* Right Sidebar */
     .sidebar-section {{
       padding: 14px 0;
       border-bottom: 1px solid var(--border-muted);
@@ -1053,7 +1022,6 @@ def _page_shell(
       border-color: #4ac26b66;
     }}
 
-    /* Milestones */
     .ms-row {{
       padding: 16px;
       border-top: 1px solid var(--border-muted);
@@ -1091,7 +1059,6 @@ def _page_shell(
       margin-top: 8px;
     }}
 
-    /* Webhooks delivery list */
     .wh-row {{
       border-top: 1px solid var(--border-muted);
       padding: 10px 16px;
@@ -1265,9 +1232,6 @@ def _page_shell(
   </script>
 </body>
 </html>"""
-
-
-# --- Page Renderers ---
 
 
 def render_issues_list_page(
@@ -1537,7 +1501,7 @@ def render_issue_detail_page(
     issue_avatar_cls = "avatar avatar-bot" if is_bot_issue else "avatar avatar-dev"
     issue_avatar_txt = "BOT" if is_bot_issue else "DEV"
 
-    # Build comments timeline
+
     comment_cards: list[str] = []
     for c in iss["comments"]:
         cid = c["id"]
@@ -1601,7 +1565,6 @@ def render_issue_detail_page(
             """
         )
 
-    # Sidebar labels checklist
     cur_labels = set(iss["labels"])
     all_label_names = list(core.LABELS_CATALOG.keys())
     for lbl in iss["labels"]:
@@ -1628,7 +1591,10 @@ def render_issue_detail_page(
         )
 
     current_labels_html = (
-        " ".join(render_label_badge(l, href=f"/issues?label={l}") for l in iss["labels"])
+        " ".join(
+            render_label_badge(l, href=f"/issues?{urlencode({'label': l})}")
+            for l in iss["labels"]
+        )
         if iss["labels"]
         else '<span class="small muted">None yet</span>'
     )
@@ -1691,7 +1657,6 @@ def render_issue_detail_page(
     </div>
 
     <div class="two-col-layout">
-      <!-- Left column: Issue body + comments timeline + composer -->
       <div class="timeline">
         <div class="timeline-item">
           <div class="{issue_avatar_cls}">{issue_avatar_txt}</div>
@@ -1717,7 +1682,6 @@ def render_issue_detail_page(
 
         <div class="timeline-divider"></div>
 
-        <!-- New comment composer -->
         <div class="timeline-item">
           <div class="avatar avatar-dev">DEV</div>
           <div class="comment-card">
@@ -1752,7 +1716,6 @@ def render_issue_detail_page(
         </div>
       </div>
 
-      <!-- Right sidebar -->
       <aside>
         <form method="post" action="/sim/issues/{issue_number}/sidebar">
           <div class="sidebar-section">

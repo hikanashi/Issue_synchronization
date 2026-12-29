@@ -1,8 +1,3 @@
-"""Core state, label metadata, HMAC signing, and Webhook event logic for Mock GHEC.
-
-Uses only the Python standard library so it can be unit-tested without FastAPI/httpx.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -111,7 +106,6 @@ LABELS_CATALOG: dict[str, dict[str, str]] = {
 
 
 def get_label_style(name: str) -> dict[str, str]:
-    """Return Primer Light badge styling for a label name."""
     if name in LABELS_CATALOG:
         return LABELS_CATALOG[name]
     return {
@@ -129,12 +123,10 @@ def now_iso() -> str:
 
 
 def compute_hmac_signature(raw_bytes: bytes, secret: str) -> str:
-    """Return GitHub-compatible X-Hub-Signature-256 header value."""
     return "sha256=" + hmac.new(secret.encode("utf-8"), raw_bytes, hashlib.sha256).hexdigest()
 
 
 def is_issue_portal_visible(labels: list[str]) -> bool:
-    """Return True when labels satisfy the portal two-label whitelist."""
     label_set = set(labels)
     return PORTAL_LABEL in label_set and any(c in label_set for c in CATEGORY_LABELS)
 
@@ -149,7 +141,6 @@ def _normalize_due_on(due_on: str | None) -> str | None:
 
 
 def _make_sample_png() -> bytes:
-    """Generate a valid 160x80 blue/emerald diagram PNG using pure stdlib."""
     width, height = 160, 80
     raw_rows: list[bytes] = []
     for y in range(height):
@@ -158,9 +149,9 @@ def _make_sample_png() -> bytes:
             border = x < 3 or x >= width - 3 or y < 3 or y >= height - 3
             grid = (x % 20 == 0) or (y % 20 == 0)
             if border:
-                row.extend((9, 105, 218))  # GitHub blue border
+                row.extend((9, 105, 218))
             elif 30 <= x <= 130 and 25 <= y <= 55:
-                row.extend((31, 136, 61))  # GitHub open green box
+                row.extend((31, 136, 61))
             elif grid:
                 row.extend((208, 215, 222))
             else:
@@ -186,8 +177,6 @@ WebhookDispatcher = Callable[[str, dict[str, Any]], None]
 
 
 class MockGheStore:
-    """In-memory repository state and Webhook dispatcher for the Mock GHEC simulator."""
-
     def __init__(
         self,
         *,
@@ -282,8 +271,6 @@ class MockGheStore:
             "html_url": f"{base_url.rstrip('/')}/issues/{issue['number']}",
         }
 
-    # --- GHEC-compatible REST API operations (called by backend, no Webhook echo) ---
-
     def api_create_issue(
         self, title: str, body: str = "", labels: list[str] | None = None
     ) -> dict[str, Any]:
@@ -317,8 +304,6 @@ class MockGheStore:
         }
         issue["comments"].append(cmt)
         return cmt
-
-    # --- Interactive simulator operations (emit signed Webhooks) ---
 
     @staticmethod
     def _dedupe_labels(labels: list[str] | None) -> list[str]:
@@ -634,8 +619,6 @@ class MockGheStore:
                 iss["milestone"] = None
         self._dispatch("milestone", {"action": "deleted", "milestone": dict(ms)})
         return ms
-
-    # --- Filtering & aggregation helpers ---
 
     def filter_issues(
         self,
