@@ -7,6 +7,6 @@ services:
       WEBHOOK_SECRET: docker-local-webhook-secret
       MOCK_GHE_INTERNAL_URL: http://mock-ghe:8002
     volumes:
-      - ../mock_ghe/app.py:/app/app.py
+      - ../mock_ghe:/app
     ports:
       - "8002:8002"
