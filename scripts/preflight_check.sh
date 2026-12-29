@@ -585,4 +585,4 @@ if [[ "$failed" -ne 0 ]]; then
   exit 1
 fi
 
-echo "=== チェック結果: OK（terraform -chdir=infrastructure init && terraform -chdir=infrastructure apply を実行できます） ==="
+echo "=== チェック結果: OK（docs/setup.md に従い S3 バックエンドの初期化・移行と plan を確認してください） ==="

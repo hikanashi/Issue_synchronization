@@ -43,6 +43,65 @@ PRUNE_FRONTEND_ASSETS = load_module(
 )
 
 
+class StateBucketTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.backend = self.root / "infrastructure/backend.hcl"
+        self.backend.parent.mkdir()
+        self.script = self.root / "scripts/setup_state_bucket.sh"
+        self.script.parent.mkdir()
+        self.script.write_bytes((ROOT / "scripts/setup_state_bucket.sh").read_bytes())
+        aws = self.root / "aws"
+        aws.write_text("""#!/bin/sh
+echo "$2" >> calls
+case "$2" in
+  get-caller-identity) echo 123456789012 ;;
+  head-bucket)
+    if [ "$STATUS" != 200 ]; then
+      echo "An error occurred ($STATUS) when calling the HeadBucket operation: error" >&2
+      exit 254
+    fi ;;
+  get-bucket-location) echo '{"LocationConstraint":"ap-northeast-1"}' ;;
+  get-public-access-block) echo '{"PublicAccessBlockConfiguration":{"BlockPublicAcls":true,
+    "IgnorePublicAcls":true,"BlockPublicPolicy":true,"RestrictPublicBuckets":true}}' ;;
+  get-bucket-versioning) echo '{"Status":"Enabled"}' ;;
+  get-bucket-encryption) echo '{"ServerSideEncryptionConfiguration":{"Rules":[
+    {"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}}' ;;
+  create-bucket|put-*) ;;
+  *) exit 1 ;;
+esac
+""", encoding="utf-8")
+        aws.chmod(0o700)
+
+    def run_setup(self, status: int, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(self.script), "test-state-bucket", "--key", "dev/terraform.tfstate", *args],
+            cwd=self.root, capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}", "STATUS": str(status)},
+        )
+
+    def test_create_requires_missing_bucket_and_opt_in(self) -> None:
+        self.assertEqual(self.run_setup(404).returncode, 2)
+        self.assertNotEqual(self.run_setup(403, "--create").returncode, 0)
+        self.assertFalse(self.backend.exists())
+        self.assertNotIn("create-bucket", (self.root / "calls").read_text())
+        result = self.run_setup(404, "--create")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("create-bucket", (self.root / "calls").read_text())
+        self.assertEqual(self.backend.read_text(), 'bucket = "test-state-bucket"\n'
+                         'key    = "dev/terraform.tfstate"\nregion = "ap-northeast-1"\n')
+
+    def test_existing_bucket_and_backend_are_not_modified(self) -> None:
+        result = self.run_setup(200, "--create")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex((self.root / "calls").read_text(), "create-bucket|put-")
+        self.backend.write_text('key = "other/terraform.tfstate"')
+        self.assertNotEqual(self.run_setup(200).returncode, 0)
+        self.assertEqual(self.backend.read_text(), 'key = "other/terraform.tfstate"')
+
+
 class SetupScriptsTestCase(unittest.TestCase):
     def test_node_version_check_enforces_supported_versions(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

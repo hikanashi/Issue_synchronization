@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = ">= 1.10.0"
 
   required_providers {
     aws = {
@@ -12,14 +12,10 @@ terraform {
     }
   }
 
-  # 本番運用時は既存システムとは別のS3 Stateキーを指定し、Stateを完全分離してください
-  # backend "s3" {
-  #   bucket         = "your-terraform-state-bucket"
-  #   key            = "issue-synchronization/prod/terraform.tfstate"
-  #   region         = "ap-northeast-1"
-  #   dynamodb_table = "your-terraform-lock-table"
-  #   encrypt        = true
-  # }
+  backend "s3" {
+    encrypt      = true
+    use_lockfile = true
+  }
 }
 
 provider "aws" {

@@ -1,6 +1,6 @@
 # セットアップ・デプロイ・運用手順書
 
-本プロジェクトは、事前準備（ツール導入・AWS SSO ログイン・GitHub App の初回作成/Install）を終えれば、**`./scripts/preflight_check.sh` での事前設定チェック → `terraform apply` 1コマンド**で以下を一括自動実行できるように構成されています。
+本プロジェクトは、ツール導入・AWS SSO ログイン・GitHub App の初回作成/Install・事前チェック・State 用 S3 の初期設定を終えれば、**`terraform apply` 1コマンド**で以下を一括自動実行できるように構成されています。
 
 - **Terraform (`terraform apply`) が一括実行する範囲**:
   1. 事前設定の整合性チェック（Cognito Hosted UI ドメイン有無、既存 App Client の PKCE 適合性、GitHub App 入力漏れ・秘密鍵パス存在確認）
@@ -29,7 +29,7 @@
 | ツールコンテナ内のコマンド | バージョン | 主な用途 |
 | :--- | :--- | :--- |
 | `aws` | AWS CLI 2.27.49 | AWS SSO 認証、S3 同期、CloudFront キャッシュ無効化 |
-| `terraform` | 1.9.8 | AWS 基盤構築とデプロイの一括自動化 |
+| `terraform` | 1.10.5 | AWS 基盤構築とデプロイの一括自動化（S3 ネイティブロックには 1.10 以上が必要） |
 | `python3` / `pip` | Python 3.12.12 | Lambda パッケージ作成、テスト、GitHub App 設定 |
 | `node` / `npm` | Node.js 22.24.0 | Next.js の静的ビルドと lint |
 | `curl`, `jq`, `openssl`, `gh` | [Dockerfile.tools](../backend/Dockerfile.tools) を参照 | GitHub API 操作など |
@@ -37,6 +37,8 @@
 > ESLint 10 では、Next.js の設定が使用する一部プラグインの peer dependency 警告が表示されます。通常の `npm ci` は成功しますが、`strict-peer-deps` を有効にすると失敗します。[Next.js の ESLint ドキュメント](https://nextjs.org/docs/app/api-reference/config/eslint)も参照してください。
 
 ### 0.2 ツールコンテナの起動
+
+> 既存のローカル State を移行する場合は、構成更新・再ビルド前に旧環境で 2.3 のバックアップを取得してください。
 
 リポジトリのルートで、ホスト側から次を実行します。
 
@@ -253,16 +255,102 @@ python3 .github/skills/setup-environment/scripts/manage_tfvars.py --init
 - `github_app_id` と `github_private_key_path` を入力済みで `github_installation_id` が空欄の場合は、**検出された Installation ID が画面に表示されます**ので、そのまま `infrastructure/terraform.tfvars` に転記してください。
 - App 情報を設定せず AWS 基盤だけ初回作成する場合は、`./scripts/preflight_check.sh --allow-unconfigured-github-parameters` を使い、`terraform plan` と `terraform apply` の両方に `-var='allow_unconfigured_github_parameters=true'` を同じ初回だけ指定します。旧環境の SSM 値が存在しないことを確認してください。
 
-### 2.3 `terraform apply` で一括デプロイ
+### 2.3 Terraform State の S3 保存と一括デプロイ
+
+> **ローカル State から移行する場合は、構成の更新・ツールイメージの再ビルドより先に**、下記「既存のローカル State を移行する場合」のバックアップを旧構成で取得してください。
+
+#### 保存先の準備
+
+古いツールイメージは再ビルドしてください。State 用バケットは `terraform init` より先に AWS CLI で用意します。Terraform 管理外のため、作成に State は不要で、`terraform destroy` でも削除されません。AWS SSO ログイン後、対象の `AWS_PROFILE` を指定したシェルでリポジトリ直下から実行します。
 
 ```bash
-terraform -chdir=infrastructure init
+BUCKET='実際のバケット名に置き換える'
+./scripts/setup_state_bucket.sh "$BUCKET"
+```
+
+[スクリプト](../scripts/setup_state_bucket.sh) は現在のアカウントが所有する東京リージョンのバケットについて、公開ブロック・バージョニング・暗号化を読み取り専用で確認します。アカウント・バケット名・環境を確認し、以下のうち該当するコマンドだけを実行します。
+
+```bash
+# [未作成]（終了コード 2）でバケットと backend.hcl を両方作成する場合
+./scripts/setup_state_bucket.sh "$BUCKET" --key "issue-synchronization/prod/terraform.tfstate" --create
+
+# [OK] で既存バケットを使い、backend.hcl だけ作成する場合
+./scripts/setup_state_bucket.sh "$BUCKET" --key "issue-synchronization/prod/terraform.tfstate"
+```
+
+`--key` には環境に合わせたキーを指定します。バケットの検証に成功すると [設定例](../infrastructure/backend.hcl.example) と同じ形式で `infrastructure/backend.hcl` を生成します。既存ファイルは上書きしません。ファイルがある場合は `--key` を省略し、バケットも既存なら最初の確認だけで完了です。既存環境でバケットが見つからない場合は、新規作成せず指定先を再確認してください。
+
+新規作成時はパブリックアクセスブロック全項目、SSE-S3、バージョニングを有効化し、再確認します。[バージョニングの反映](https://docs.aws.amazon.com/AmazonS3/latest/userguide/manage-versioning-examples.html) のため、初回の `init`・移行前に 15 分待ちます。既存バケットは `--create` でも変更しません。エラー時は作業を止め、権限や設定を管理者と確認してください。部分的に作成された場合も削除せず、不足設定を修正して再確認します。
+
+確認には `s3:ListBucket`、`s3:GetBucketLocation`、`s3:GetBucketPublicAccessBlock`、`s3:GetBucketVersioning`、`s3:GetEncryptionConfiguration` が必要です。新規作成時のみ `s3:CreateBucket`、`s3:PutBucketPublicAccessBlock`、`s3:PutEncryptionConfiguration`、`s3:PutBucketVersioning` も必要です。通信は TLS に限定してください。過去のバージョンにも機密情報が含まれ、保存・リクエスト料金がかかるため、復元に必要な保持期間を決めてください。
+
+実行ロールにはバケットの `s3:ListBucket`、対象の State とその末尾に `.tflock` を付けたキーの `s3:GetObject` / `s3:PutObject`、ロックのみ `s3:DeleteObject` を許可します。SSE-KMS を使う場合は下記の設定ファイルに `kms_key_id`（キー ARN）も明示し、実行ロールに `kms:Encrypt`、`kms:Decrypt`、`kms:GenerateDataKey` を許可します。
+
+`backend.hcl` の `bucket`、`key`、`region` を確認します。バックエンドでは Terraform 変数を参照できません。`terraform.tfvars` の環境と照合し、既存システム・他環境とは必ず別キー、同じ環境の担当者間では同じキーを指定します。認証には AWS SSO を使い、認証情報は記入しません。
+
+#### 新規環境、または移行済み環境を別の端末から利用する場合
+
+```bash
+terraform -chdir=infrastructure init -backend-config=backend.hcl
+```
+
+既存環境では `terraform -chdir=infrastructure state list` が失敗、空または想定外なら、保存先を確認するまで `plan`・`apply` を実行しないでください。
+
+#### 既存のローカル State を移行する場合（環境ごとに一度だけ）
+
+全員の更新と CI を停止し、最新の State を持つ端末で実施します。移行先に既存 State がある場合は上書きせず、どちらが正本か確認してください。旧構成のまま、更新前に以下を実行します。
+
+```bash
+umask 077
+backup_dir=$(mktemp -d "$HOME/state-backup.XXXXXXXX")
+printf 'バックアップ先: %s\n' "$backup_dir"
+cp infrastructure/terraform.tfstate "$backup_dir/before.tfstate"
+terraform -chdir=infrastructure state list > "$backup_dir/before.list"
+```
+
+両ファイルの作成に成功したことを確認し、表示されたパスを記録します。0.2 のデプロイ用コンテナでは `$HOME` がホストの `~/.issue-sync-tools` に永続化されます。構成更新・再ビルド後、同じマウントで起動し、「保存先の準備」を実施します。次の例のパスを記録した値に置き換えて変数を再設定し、両ファイルが空でないことを確認します。失敗した場合は中断します。
+
+```bash
+backup_dir="$HOME/state-backup.XXXXXXXX"
+test -s "$backup_dir/before.tfstate" && test -s "$backup_dir/before.list"
+```
+
+新規用の `init` の代わりに次を実行し、コピー先を確認して移行を承認します。
+
+```bash
+terraform -chdir=infrastructure init -backend-config=backend.hcl -migrate-state
+terraform -chdir=infrastructure state list > "$backup_dir/after.list"
+diff -u "$backup_dir/before.list" "$backup_dir/after.list"
+```
+
+差分があれば適用せず調査します。移行後は S3 が正本です。ローカルの `terraform.tfstate` とバックアップは Git 管理外のままにし、他の端末から再移行しないでください。
+
+#### ロック競合と復元
+
+[S3 バックエンド](../infrastructure/versions.tf) は `use_lockfile = true` で同時更新を防ぎます。競合時は `.tflock` を削除したりロックを無効化したりせず、先行処理の終了後に再実行してください。
+
+破損・誤削除時は全員の更新と CI を停止し、実行中の処理やロックがないことを確認します。復元担当者は S3 コンソールの「バージョンの表示」で対象キーの現行バージョン ID を記録し、正常な旧版の ID を特定します。`backend.hcl` と照合して以下の値を置き換え、[AWS の復元手順](https://docs.aws.amazon.com/AmazonS3/latest/userguide/RestoringPreviousVersions.html) に従い旧版を同じキーにコピーします。
+
+```bash
+BUCKET='対象バケット名'
+KEY='issue-synchronization/prod/terraform.tfstate'
+VERSION_ID='復元する旧版のバージョン ID'
+aws s3api copy-object --region ap-northeast-1 --bucket "$BUCKET" --key "$KEY" \
+  --copy-source "$BUCKET/$KEY?versionId=$VERSION_ID" --query VersionId --output text
+```
+
+新しい現行版の ID を確認します。過去の版やロックファイルは削除しません。`state list` が想定どおりであることを確認し、`plan` で実環境との整合性を確認してから更新を再開します。
+
+#### デプロイ
+
+自動ビルド・配信が有効な場合、`backend/Dockerfile.tools` の更新によるハッシュ変更で `terraform_data.lambda_build`・`terraform_data.frontend_deploy` の置き換えと Lambda コード更新が計画されることがあります。これは State 移行による AWS 実リソースの再作成とは異なります。`plan` で実リソースの削除・再作成や説明できない差分があれば、`apply` せず原因を確認してください。
+
+```bash
 terraform -chdir=infrastructure plan
 terraform -chdir=infrastructure apply
 ```
 
 > **注意**:
-> - 本番運用では [versions.tf](../infrastructure/versions.tf) の `backend "s3"` を有効化し、既存システム（ECS/RDS側）の `.tfstate` とは必ず**別キー**で State を分離してください。
 > - `api_base_url` は CloudFront の同一オリジン URL を返すため、API 直叩きは `X-Origin-Verify` ヘッダ検証で遮断されます。GHEC Webhook 用の `github_webhook_url` のみ API Gateway を直接指し、HMAC-SHA256 署名＋リポジトリ名一致検証で保護されます。
 > - `existing_cognito_client_id = ""` の場合、既存 User Pool には触れず、OAuth2 Authorization Code + PKCE 用の専用 SPA App Client（Secret なし）を 1 つ追加してコールバックURL（`https://<cloudfront-domain>/auth/callback/`）とログアウトURL（`https://<cloudfront-domain>/`）を自動登録します。
 > - 後から `backend/app/`, `config/`, `frontend/src/` を変更した場合も、`terraform -chdir=infrastructure apply` を再実行するだけで変更を自動検知して Lambda 再ビルド・ラベル同期・フロントエンド再配信が行われます。

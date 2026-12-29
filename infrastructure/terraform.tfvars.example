@@ -5,7 +5,9 @@
 #
 # 編集後、事前設定の有無を一括確認してから apply します:
 #   ./scripts/preflight_check.sh
-#   terraform -chdir=infrastructure init
+#   docs/setup.md の手順で backend.hcl を準備し、既存 State がある場合は移行する
+#   terraform -chdir=infrastructure init -backend-config=backend.hcl  # 新規のみ
+#   terraform -chdir=infrastructure plan
 #   terraform -chdir=infrastructure apply
 #
 # ※ terraform.tfvars は .gitignore 対象のため Git にはコミットされません。
