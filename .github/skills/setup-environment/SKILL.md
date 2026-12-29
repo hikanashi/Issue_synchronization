@@ -73,7 +73,7 @@ description: >-
 
 ### B-1. 前提 CLI ツールの診断と導入
 1. [check_tools.sh](../../../scripts/check_tools.sh) を実行し、結果を一覧表示する。
-2. 必須ツール（`aws`, `terraform >= 1.6.0`, `python3 >= 3.12`, `pip`, `node >= 20`, `npm`, `curl`, `jq`, `openssl`, `unzip`）に不足・旧版がある場合、`gh` CLI も入れるか確認した上で承認を得て [install_tools.sh](../../../scripts/install_tools.sh) を実行する:
+2. 必須ツール（`aws`, `terraform >= 1.6.0`, `python3 >= 3.12`, `pip`, `node ^22.18.0 || >=24.0.0`, `npm`, `curl`, `jq`, `openssl`, `unzip`）に不足・旧版がある場合、`gh` CLI も入れるか確認した上で承認を得て [install_tools.sh](../../../scripts/install_tools.sh) を実行する:
    - `gh` も導入: `./scripts/install_tools.sh`
    - `gh` 不要（`curl` 運用のみ）: `./scripts/install_tools.sh --without-gh`
 

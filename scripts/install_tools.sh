@@ -14,7 +14,7 @@ FORCE_INSTALL=false
 
 TERRAFORM_MIN_VERSION="1.6.0"
 TERRAFORM_FALLBACK_VERSION="1.9.8"
-NODE_MIN_MAJOR="20"
+NODE_SUPPORTED_VERSIONS="^22.18.0 || >=24.0.0"
 PYTHON_MIN_VERSION="3.8.0"
 GH_MIN_VERSION="2.55.0"
 
@@ -113,6 +113,11 @@ version_ge() {
 
 extract_semver() {
   grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true
+}
+
+node_version_supported() {
+  version_ge "$1" "24.0.0" \
+    || { version_ge "$1" "22.18.0" && ! version_ge "$1" "23.0.0"; }
 }
 
 get_aws_ver() {
@@ -237,10 +242,9 @@ node_is_ready() {
   if $FORCE_INSTALL || ! has_cmd node || ! has_cmd npm; then
     return 1
   fi
-  local ver major
+  local ver
   ver="$(get_node_ver)"
-  major="${ver%%.*}"
-  [[ -n "$major" ]] && ((10#$major >= NODE_MIN_MAJOR))
+  [[ -n "$ver" ]] && node_version_supported "$ver"
 }
 
 gh_is_ready() {
@@ -324,7 +328,7 @@ install_linux_apt() {
     fi
   fi
 
-  echo "[4/5] Node.js (>= ${NODE_MIN_MAJOR} LTS) / npm を確認/導入中..."
+  echo "[4/5] Node.js (${NODE_SUPPORTED_VERSIONS}) / npm を確認/導入中..."
   if node_is_ready; then
     echo "[SKIP] node (v$(get_node_ver)) / npm は導入済みです"
   else
@@ -421,7 +425,7 @@ install_linux_rpm() {
     fi
   fi
 
-  echo "[4/5] Node.js (>= ${NODE_MIN_MAJOR} LTS) / npm を確認/導入中..."
+  echo "[4/5] Node.js (${NODE_SUPPORTED_VERSIONS}) / npm を確認/導入中..."
   if node_is_ready; then
     echo "[SKIP] node (v$(get_node_ver)) / npm は導入済みです"
   else

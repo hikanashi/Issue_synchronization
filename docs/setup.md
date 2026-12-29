@@ -29,10 +29,12 @@
 | `aws` | AWS CLI v2 | 必須 | AWS SSO 認証、事前確認、S3 同期、CloudFront キャッシュ無効化 |
 | `terraform` | `>= 1.6.0` | 必須 | AWS 基盤構築＋ビルド・GHEC設定・フロントエンド配信の一括自動化（[versions.tf](../infrastructure/versions.tf) 準拠） |
 | `python3` / `pip` | `>= 3.12`（`python3 -m pip`） | 必須 | Lambda パッケージ作成、事前チェック、GitHub App Manifest / JWT 生成、ラベル自動同期 |
-| `node` / `npm` | `>= 20 LTS`（推奨 `22 LTS`） | 必須 | Next.js フロントエンドの静的ビルド（[frontend/Dockerfile](../frontend/Dockerfile) 準拠） |
+| `node` / `npm` | `^22.18.0 \|\| >=24.0.0`（推奨 `22 LTS`） | 必須 | Next.js フロントエンドの静的ビルドと lint（[frontend/Dockerfile](../frontend/Dockerfile) 準拠） |
 | `curl`, `jq`, `openssl` | 最新安定版 | 必須 | GHEC REST API 呼び出し、JSON 加工・抽出、RS256 JWT 署名 |
 | `gh` | `>= 2.55` | 任意 | GitHub CLI での日常運用（`curl` を使う場合は不要） |
 | `docker` / `docker compose` | Compose v2 | 任意 | ローカル検証環境の起動（[README.md](../README.md) 参照） |
+
+> ESLint 10 では、Next.js の設定が使用する一部プラグインの peer dependency 警告が表示されます。通常の `npm ci` は成功しますが、`strict-peer-deps` を有効にすると失敗します。[Next.js の ESLint ドキュメント](https://nextjs.org/docs/app/api-reference/config/eslint)も参照してください。
 
 ### 0.2 前提ツールのインストール（[install_tools.sh](../scripts/install_tools.sh)）
 

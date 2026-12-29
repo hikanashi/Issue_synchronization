@@ -242,4 +242,5 @@ sequenceDiagram
   - [ADR-0004: 設定ファイル分割・Docker Compose分割とRustFSの採用](./adr/0004-split-config-and-local-docker-stack.md)
   - [ADR-0005: 第三者アクセス制限（CloudFront Functions IP 制限と入口分離）](./adr/0005-third-party-access-restriction-options.md)
   - [ADR-0006: 添付ファイル保管への新規専用 S3 バケット採用](./adr/0006-dedicated-s3-bucket-for-attachments.md)
+  - [ADR-0007: Next.js 16 と ESLint 10 の採用](./adr/0007-nextjs-16-eslint-10.md)
 - [セットアップ・デプロイ・運用手順書](./setup.md)

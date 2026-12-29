@@ -9,7 +9,7 @@ WITH_DOCKER=false
 QUIET=false
 
 TERRAFORM_MIN_VERSION="1.6.0"
-NODE_MIN_MAJOR="20"
+NODE_SUPPORTED_VERSIONS="^22.18.0 || >=24.0.0"
 PYTHON_MIN_VERSION="3.8"
 PYTHON_REC_VERSION="3.12"
 GH_MIN_VERSION="2.55.0"
@@ -93,6 +93,11 @@ extract_semver() {
   grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true
 }
 
+node_version_supported() {
+  version_ge "$1" "24.0.0" \
+    || { version_ge "$1" "22.18.0" && ! version_ge "$1" "23.0.0"; }
+}
+
 missing_required=0
 log_line "=== CLI ツール導入・バージョン確認 ===\n"
 
@@ -167,11 +172,10 @@ fi
 
 if has_cmd node; then
   node_ver="$(node --version 2>&1 | extract_semver)"
-  node_major="${node_ver%%.*}"
-  if [[ -n "$node_major" ]] && ((10#$node_major >= NODE_MIN_MAJOR)); then
+  if [[ -n "$node_ver" ]] && node_version_supported "$node_ver"; then
     log_line "OK   %-14s : %s\n" "node" "v${node_ver}"
   else
-    log_line "OLD  %-14s : %s（必須: >= %s LTS）\n" "node" "${node_ver:-unknown}" "$NODE_MIN_MAJOR"
+    log_line "OLD  %-14s : %s（必須: %s）\n" "node" "${node_ver:-unknown}" "$NODE_SUPPORTED_VERSIONS"
     missing_required=1
   fi
 else

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -43,6 +44,29 @@ PRUNE_FRONTEND_ASSETS = load_module(
 
 
 class SetupScriptsTestCase(unittest.TestCase):
+    def test_node_version_check_enforces_supported_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            node = Path(temp_dir) / "node"
+            for version, expected in (
+                ("20.19.0", "OLD"),
+                ("21.0.0", "OLD"),
+                ("22.13.0", "OLD"),
+                ("22.17.9", "OLD"),
+                ("22.18.0", "OK"),
+                ("23.0.0", "OLD"),
+                ("24.0.0", "OK"),
+            ):
+                with self.subTest(version=version):
+                    node.write_text(f"#!/bin/sh\nprintf 'v{version}\\n'\n", encoding="utf-8")
+                    node.chmod(0o755)
+                    result = subprocess.run(
+                        ["bash", str(ROOT / "scripts/check_tools.sh"), "--without-gh"],
+                        env={**os.environ, "PATH": f"{temp_dir}:{os.environ['PATH']}"},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertRegex(result.stdout, rf"(?m)^{expected}\s+node\s+:")
+
     def test_tfvars_uses_terraform_defaults_and_replaces_indented_heredoc(self) -> None:
         defaults = MANAGE_TFVARS.terraform_defaults(
             (ROOT / "infrastructure/variables.tf").read_text(encoding="utf-8")
