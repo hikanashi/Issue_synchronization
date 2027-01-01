@@ -5,21 +5,21 @@
 
 ## コンテキスト
 
-既存環境では Security Group（SG）および WAF を用いて第三者からのアクセスを制限している。本顧客要望ポータルについても、既存の SG / WAF 設定と同等に第三者からのアクセスを遮断できるかが検討課題となった。また、[ADR-0002](./0002-cognito-hosted-ui-oauth2-pkce.md) にてフロントエンド主導の Cognito Hosted UI 自動リダイレクト（OAuth2 PKCE）を採用した。
+既存環境では Security Group（SG）および WAF を用いて第三者からのアクセスを制限している。本ユーザー要望ポータルについても、既存の SG / WAF 設定と同等に第三者からのアクセスを遮断できるかが検討課題となった。また、[ADR-0002](./0002-cognito-hosted-ui-oauth2-pkce.md) にてフロントエンド主導の Cognito Hosted UI 自動リダイレクト（OAuth2 PKCE）を採用した。
 
 ## AWS仕様上の制約
 
 1. **Security Group**: CloudFront および API Gateway HTTP API は VPC 外のマネージドサービスであり、SG を直接アタッチできない。
 2. **既存 WAF（ALB 用）**: ALB 用の WAF は `REGIONAL` スコープ（例: `ap-northeast-1`）だが、CloudFront には `CLOUDFRONT` スコープ（`us-east-1`）の WAF しかアタッチできず、**そのまま流用できない**。また API Gateway HTTP API 自体も WAF の直接アタッチに非対応。
-3. **GHEC Webhook の通信元**: 顧客向け画面・API（`/api/*`）を顧客拠点 IP に制限する場合でも、GHEC からの Webhook（`/webhooks/github`）は GitHub 側 IP から送信されるため、顧客 IP 制限の対象外とし、HMAC-SHA256 署名検証＋リポジトリ名一致検証で保護する必要がある。
+3. **GHEC Webhook の通信元**: ユーザー向け画面・API（`/api/*`）をユーザー拠点 IP に制限する場合でも、GHEC からの Webhook（`/webhooks/github`）は GitHub 側 IP から送信されるため、ユーザー IP 制限の対象外とし、HMAC-SHA256 署名検証＋リポジトリ名一致検証で保護する必要がある。
 
 ## 決定内容
 
 **案1：CloudFront Functions による IP CIDR 制限 ＋ `/api/*` CloudFront 統合 ＋ `X-Origin-Verify` オリジン検証**を採用する。
 
-1. **顧客向け入口（CloudFront: `/*` および `/api/*`）**
+1. **ユーザー向け入口（CloudFront: `/*` および `/api/*`）**
    - `aws_cloudfront_function.viewer_guard`（`cloudfront-js-2.0`）をデフォルト動作（S3 静的配信）および `/api/*`（API Gateway オリジン）の双方の `viewer-request` に関連付ける。
-   - `var.allowed_cidrs` に設定された顧客 IP / CIDR 以外からのリクエストは、CloudFront エッジで即座に `403 Forbidden` を返す（HTML/JS も API も一切到達不可）。
+   - `var.allowed_cidrs` に設定されたユーザー IP / CIDR 以外からのリクエストは、CloudFront エッジで即座に `403 Forbidden` を返す（HTML/JS も API も一切到達不可）。
    - `/api/*` は同一オリジン配信となるため CORS が不要となり、`AllViewerExceptHostHeader` ポリシーで `Authorization` JWT を API Gateway へ転送する。
 2. **API Gateway 直叩き遮断（`X-Origin-Verify`）**
    - Terraform の `random_password` で生成した共有シークレットを CloudFront カスタムヘッダ `X-Origin-Verify` および SSM Parameter Store (`SecureString`) に設定する。

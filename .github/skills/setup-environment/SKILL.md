@@ -68,7 +68,7 @@ description: >-
    docker compose ps
    ```
 2. 起動後に以下を案内する:
-   - 顧客向けポータル: `http://localhost:3000`
+   - ユーザー向けポータル: `http://localhost:3000`
    - GHEC 開発者側シミュレーター: `http://localhost:8002`
    - バックエンド API Docs: `http://localhost:8000/docs`
    - RustFS コンソール (ローカル S3): `http://localhost:9001`（ID: `rustfsadmin` / PW: `rustfsadminpassword`）
@@ -200,7 +200,7 @@ aws configure sso --use-device-code --no-browser
    ```
    （非対話実行する場合は承認後に `-auto-approve` を付与してよい。）
 5. 適用後、`terraform -chdir=infrastructure output` から以下を提示し、ログイン・要望登録・GHEC 同期の疎通確認を案内する:
-   - `portal_url`（顧客ポータル URL）
+   - `portal_url`（ユーザーポータル URL）
    - `cognito_hosted_ui_domain`（自動解決された Hosted UI URL）
    - `github_webhook_url`（自動設定済みの Webhook URL）
    - `automation_enabled`（自動実行された処理の一覧）

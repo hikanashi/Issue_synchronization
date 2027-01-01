@@ -106,7 +106,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
           <div className="w-full max-w-md bg-white rounded-xl shadow-sm border border-slate-200 p-8">
             <h1 className="text-xl font-bold text-slate-900">
-              顧客要望・マイルストーン管理ポータル
+              ユーザー要望・マイルストーン管理ポータル
             </h1>
             <p className="text-xs text-slate-500 mt-1">
               ローカル開発モード（<code>NEXT_PUBLIC_DEV_AUTH=true</code>）：任意のメールアドレスでログインできます。
@@ -151,7 +151,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
         <div className="w-full max-w-md bg-white rounded-xl shadow-sm border border-slate-200 p-8 text-center space-y-4">
           <h1 className="text-xl font-bold text-slate-900">
-            顧客要望・マイルストーン管理ポータル
+            ユーザー要望・マイルストーン管理ポータル
           </h1>
           <p className="text-xs text-slate-500">
             既存 Amazon Cognito の認証画面（Hosted UI）へ自動的にリダイレクトしています...
@@ -179,7 +179,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
           <div className="flex items-center gap-6">
             <Link href="/" className="text-base font-bold text-slate-900">
-              顧客要望・リリース管理ポータル
+              ユーザー要望・リリース管理ポータル
             </Link>
             <nav className="flex items-center gap-4 text-sm">
               <Link href="/" className="text-slate-600 hover:text-slate-900">

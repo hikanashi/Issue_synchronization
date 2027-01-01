@@ -5,7 +5,7 @@
 
 ## コンテキスト
 
-開発チームは既に AWS 上で ECS Fargate（Next.js + FastAPI）および RDS PostgreSQL・ALB・Cognito を Terraform 管理下で運用している。新規に顧客要望管理・GitHub Enterprise Cloud（GHEC）Issue 同期システムを構築するにあたり、以下の制約・要求がある。
+開発チームは既に AWS 上で ECS Fargate（Next.js + FastAPI）および RDS PostgreSQL・ALB・Cognito を Terraform 管理下で運用している。新規にユーザー要望管理・GitHub Enterprise Cloud（GHEC）Issue 同期システムを構築するにあたり、以下の制約・要求がある。
 
 - 既存環境（ALB / ECS / RDS / VPC）に影響を与えないこと
 - AWS の運用コストを極力増やさないこと
@@ -32,5 +32,5 @@
 
 - 待機コストはほぼゼロ（小〜中規模利用で **月額 約\$0.2〜\$2.0**）に抑えられる。
 - 既存 ALB / ECS / RDS の停止・再起動・マイグレーションは一切発生しない。
-- 一方で、DynamoDB 採用により複雑なリレーショナル集計や全文検索には制約があるため、単一顧客規模の要望一覧・フィルタリングに特化したデータモデルとする。
+- 一方で、DynamoDB 採用により複雑なリレーショナル集計や全文検索には制約があるため、単一ユーザー規模の要望一覧・フィルタリングに特化したデータモデルとする。
 - Terraform State は `infrastructure/versions.tf` の `backend "s3"` で既存システムと必ず別キーに分離する運用とする。

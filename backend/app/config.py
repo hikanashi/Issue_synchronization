@@ -362,7 +362,7 @@ def load_portal_config(path: str | Path) -> PortalConfig:
 
     portal_label = str(raw_portal.get("portal_label", "customer-portal"))
     prefixes = [
-        str(p) for p in raw_portal.get("public_comment_prefixes", ["/public", "[顧客共有]"])
+        str(p) for p in raw_portal.get("public_comment_prefixes", ["/public", "[ユーザー共有]"])
     ]
 
     status_map: dict[str, StatusMapping] = {}

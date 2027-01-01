@@ -5,7 +5,7 @@
 
 ## コンテキスト
 
-既存環境では Amazon Cognito User Pool を構築済みであり、ALB の認証アクションによって未認証リクエストを Cognito へ誘導している。顧客向け要望ポータルでは既存と同じ ID / パスワードを利用できるようにしたいが、CloudFront 標準機能には ALB と同等の組み込み Cognito 認証アクションが存在しない。
+既存環境では Amazon Cognito User Pool を構築済みであり、ALB の認証アクションによって未認証リクエストを Cognito へ誘導している。ユーザー向け要望ポータルでは既存と同じ ID / パスワードを利用できるようにしたいが、CloudFront 標準機能には ALB と同等の組み込み Cognito 認証アクションが存在しない。
 
 ## 決定内容
 
@@ -14,7 +14,7 @@
 - 未認証でポータルへアクセスした場合、フロントエンド（`AuthGate.tsx`）が自動的に既存 Cognito の `/oauth2/authorize` へリダイレクトする。
 - コールバックルート `/auth/callback/` で CSRF `state` を検証し、`code` + `code_verifier` を `/oauth2/token` へ送信して ID / Access / Refresh Token を取得する。
 - 外部 SDK のバンドル肥大化を避けるため、ブラウザ標準の Web Crypto API で PKCE を実装する。
-- すべての顧客向け API（`/api/*`）は引き続き **API Gateway HTTP API の Cognito JWT Authorizer** で厳格に保護する。
+- すべてのユーザー向け API（`/api/*`）は引き続き **API Gateway HTTP API の Cognito JWT Authorizer** で厳格に保護する。
 - オフラインのローカル Docker Compose 環境では `NEXT_PUBLIC_DEV_AUTH=true` により簡易開発ログインへ切り替え可能とする。
 
 ## 検討した代替案
@@ -30,5 +30,5 @@
 
 - ユーザー体験は既存環境と同じ Cognito Hosted UI によるログインとなり、MFA や IdP 連携にもそのまま対応できる。
 - `us-east-1` への Lambda@Edge デプロイや追加コストが不要となり、Terraform とフロントエンドの運用がシンプルになる。
-- 静的ファイル（Next.js の JS/HTML バンドル）自体は認証前にも配信可能だが、顧客データ・API レスポンス・添付ファイルは JWT Authorizer および S3 署名付き URL で完全に保護される。
+- 静的ファイル（Next.js の JS/HTML バンドル）自体は認証前にも配信可能だが、ユーザーデータ・API レスポンス・添付ファイルは JWT Authorizer および S3 署名付き URL で完全に保護される。
 - `output: "export"` + `trailingSlash: true` の Next.js 構成のため、Terraform の `callback_urls` とフロントエンドの `redirect_uri` は双方とも末尾スラッシュ付き `/auth/callback/` で完全一致させる。

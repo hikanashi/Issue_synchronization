@@ -266,7 +266,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
 
         対象: WebhookSyncService.handle_event("issues", ...)
         条件: (1) customer-portalなしの社内Issue (2) category:bugのみでcustomer-portalなしのIssue (3) 未追跡Issueのdeletedイベントを受信
-        期待値: いずれも破棄され、顧客要望一覧が空のままとなる
+        期待値: いずれも破棄され、ユーザー要望一覧が空のままとなる
         """
         res1 = self.webhook.handle_event(
             "issues",
@@ -404,7 +404,7 @@ class IssueSynchronizationTestCase(unittest.TestCase):
         """[UT-06] 双方向コメント同期・エコー抑止・Opt-in公開・画像置換・削除同期・非表示中取消.
 
         対象: PortalService.add_customer_comment() / WebhookSyncService.handle_event("issue_comment", ...)
-        条件: 顧客コメント投稿・エコー・社内コメント・/public+画像コメント・画像削除編集・非表示中/public削除・顧客コメント削除を順に処理
+        条件: ユーザーコメント投稿・エコー・社内コメント・/public+画像コメント・画像削除編集・非表示中/public削除・ユーザーコメント削除を順に処理
         期待値: エコー二重登録防止、社内コメント無視、画像置換、非表示中でも削除/取消が反映され再公開時に復活しない
         """
         created = self.portal.create_request(
@@ -498,12 +498,13 @@ class IssueSynchronizationTestCase(unittest.TestCase):
                 "issue": {"number": issue_number},
                 "comment": {
                     "id": 6002,
-                    "body": "/public 画像を削除した更新テキストです。",
+                    "body": "[ユーザー共有] 画像を削除した更新テキストです。",
                 },
             },
         )
         self.assertEqual(edit_img_res["action"], "updated_public_comment")
         detail_no_img = self.portal.get_request_detail(req_id)
+        self.assertEqual(detail_no_img["comments"][1]["body"], "画像を削除した更新テキストです。")
         self.assertEqual(detail_no_img["comments"][1]["attachments"], [])
 
         # 5. Hide request, then retract dev comment AND delete customer comment while hidden

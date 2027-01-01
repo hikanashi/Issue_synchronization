@@ -137,7 +137,7 @@ def _mint_installation_token(api_base: str, app_jwt: str, installation_id: str) 
 def _desired_labels(config_dir: Path) -> list[tuple[str, str, str]]:
     cfg = load_portal_config(config_dir)
     labels: list[tuple[str, str, str]] = [
-        (cfg.portal_label, "0969DA", "【必須】顧客公開ホワイトリスト")
+        (cfg.portal_label, "0969DA", "【必須】ユーザー公開ホワイトリスト")
     ]
     for idx, cat in enumerate(cfg.categories):
         labels.append(

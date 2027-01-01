@@ -393,7 +393,7 @@ terraform -chdir=infrastructure apply
   ```
 - **ラベルのみ `gh` CLI で一括作成する場合**:
   ```bash
-  gh label create "customer-portal" --repo "$REPO" --color 0969DA --description "【必須】顧客公開ホワイトリスト" --force
+  gh label create "customer-portal" --repo "$REPO" --color 0969DA --description "【必須】ユーザー公開ホワイトリスト" --force
   gh label create "category:feature" --repo "$REPO" --color 1F883D --description "カテゴリ：機能追加・改善要望" --force
   gh label create "category:bug" --repo "$REPO" --color CF222E --description "カテゴリ：不具合・動作報告" --force
   gh label create "category:question" --repo "$REPO" --color 8250DF --description "カテゴリ：質問・運用相談" --force
@@ -475,20 +475,20 @@ AWS_REGION="ap-northeast-1" \
 
 各操作は Web UI のほか、`gh` CLI または `curl`（GHEC REST API）から実行できます。
 
-1. **社内議論と顧客返信の使い分け（誤公開防止）**
-   - 要望Issue上で通常通りコメントした場合は**社内専用メモ**となり、顧客ポータルには一切表示されません。
-   - 顧客へ返信したい場合のみ、コメント先頭に `/public` または `[顧客共有]` を付けて投稿してください。
+1. **社内議論とユーザー返信の使い分け（誤公開防止）**
+   - 要望Issue上で通常通りコメントした場合は**社内専用メモ**となり、ユーザーポータルには一切表示されません。
+   - ユーザーへ返信したい場合のみ、コメント先頭に `/public` または `[ユーザー共有]` を付けて投稿してください。
      ```markdown
      /public ご要望ありがとうございます。次期リリース（v1.5.0）での対応を予定しております。
      ```
-   - GHEC上で `/public` コメントに画像をドラッグ＆ドロップで貼り付けると、自動的にS3へ複製され顧客画面に表示されます。
-   - 万一誤って公開した場合も、GHEC上でコメントを編集して先頭の `/public` を削除（またはコメント自体を削除）すれば、顧客画面から即座に取り消されます。
+   - GHEC上で `/public` コメントに画像をドラッグ＆ドロップで貼り付けると、自動的にS3へ複製されユーザー画面に表示されます。
+   - 万一誤って公開した場合も、GHEC上でコメントを編集して先頭の `/public` を削除（またはコメント自体を削除）すれば、ユーザー画面から即座に取り消されます。
    - **`gh` CLI 例**:
      ```bash
-     # 社内専用メモ（顧客には非公開）
+     # 社内専用メモ（ユーザーには非公開）
      gh issue comment <ISSUE_NUMBER> --repo "$REPO" --body "社内確認メモです。"
 
-     # 顧客公開コメント（/public プレフィックス付き）
+     # ユーザー公開コメント（/public プレフィックス付き）
      gh issue comment <ISSUE_NUMBER> --repo "$REPO" \
        --body "/public ご要望ありがとうございます。次期リリース（v1.5.0）での対応を予定しております。"
 
@@ -501,7 +501,7 @@ AWS_REGION="ap-northeast-1" \
      ```
    - **`curl`（`gh` 不要）例**:
      ```bash
-     # 顧客公開コメント投稿
+     # ユーザー公開コメント投稿
      curl -fsSL -X POST \
        -H "Authorization: Bearer ${GITHUB_TOKEN}" \
        -H "Accept: application/vnd.github+json" \
@@ -519,8 +519,8 @@ AWS_REGION="ap-northeast-1" \
      ```
 
 2. **マイルストーン・進行状況の共有**
-   - Issueに **Milestone** を設定すると、顧客ポータルのマイルストーン一覧・要望一覧にリリース予定日付きで反映されます（公開中の顧客要望に1件以上紐づいているマイルストーンのみ表示されます）。
-   - Issueに `status:in-review`（検討中）、`status:planned`（対応予定）、`status:in-progress`（開発中）、`status:released`（完了（リリース済））、`status:not-planned`（完了（リリースなし））ラベルを付与すると、顧客側のステータスバッジが更新されます。
+   - Issueに **Milestone** を設定すると、ユーザーポータルのマイルストーン一覧・要望一覧にリリース予定日付きで反映されます（公開中のユーザー要望に1件以上紐づいているマイルストーンのみ表示されます）。
+   - Issueに `status:in-review`（検討中）、`status:planned`（対応予定）、`status:in-progress`（開発中）、`status:released`（完了（リリース済））、`status:not-planned`（完了（リリースなし））ラベルを付与すると、ユーザー側のステータスバッジが更新されます。
    - **Issue をクローズすると進行中ラベルが付いたままでもポータル上は「完了」として表示されます**：
      - **既定は `完了（リリースなし）`**（PR なしのクローズ、Close as not planned も同様）。
      - **`完了（リリース済）` になるのは、Issue に紐づく PR（本文に `Closes #<番号>` / `Fixes #<番号>` / `Resolves #<番号>`）がマージされた時、または `status:released` ラベルが付与された時のみ**です（`pull_request` Webhook を利用）。
@@ -566,22 +566,22 @@ AWS_REGION="ap-northeast-1" \
      ```
 
 3. **定例会等で受けた要望の代理起票**
-   - GHEC上で直接Issueを作成し、`customer-portal` ラベルと該当する `category:*` ラベルの**両方**を付与すると、顧客ポータルの一覧へ自動同期されます。
-   - 顧客ポータルから隠したい場合は `customer-portal` ラベルを外すだけで即座に非表示化されます。
+   - GHEC上で直接Issueを作成し、`customer-portal` ラベルと該当する `category:*` ラベルの**両方**を付与すると、ユーザーポータルの一覧へ自動同期されます。
+   - ユーザーポータルから隠したい場合は `customer-portal` ラベルを外すだけで即座に非表示化されます。
    - **`gh` CLI 例**:
      ```bash
-     # 顧客ポータルへ代理起票
+     # ユーザーポータルへ代理起票
      gh issue create --repo "$REPO" \
        --title "月次帳票の出力項目追加" \
        --label "customer-portal,category:feature" \
        --body "定例会で受領したご要望です。"
 
-     # 顧客ポータルから非表示化
+     # ユーザーポータルから非表示化
      gh api -X DELETE "repos/${REPO}/issues/<ISSUE_NUMBER>/labels/customer-portal"
      ```
    - **`curl`（`gh` 不要）例**:
      ```bash
-     # 顧客ポータルへ代理起票
+     # ユーザーポータルへ代理起票
      curl -fsSL -X POST \
        -H "Authorization: Bearer ${GITHUB_TOKEN}" \
        -H "Accept: application/vnd.github+json" \
@@ -589,7 +589,7 @@ AWS_REGION="ap-northeast-1" \
        "${GH_API_BASE}/repos/${REPO}/issues" \
        -d '{"title": "月次帳票の出力項目追加", "body": "定例会で受領したご要望です。", "labels": ["customer-portal", "category:feature"]}'
 
-     # 顧客ポータルから非表示化
+     # ユーザーポータルから非表示化
      curl -fsSL -X DELETE \
        -H "Authorization: Bearer ${GITHUB_TOKEN}" \
        -H "Accept: application/vnd.github+json" \

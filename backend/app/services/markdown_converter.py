@@ -120,7 +120,7 @@ def render_github_issue_markdown(
     lines: list[str] = [
         PORTAL_ORIGIN_MARKER,
         f"{PORTAL_REQUEST_MARKER_PREFIX} {request_id} -->",
-        "## 顧客要望ポータルからの起票",
+        "## ユーザー要望ポータルからの起票",
         "",
         "| 項目 | 内容 |",
         "| :--- | :--- |",
@@ -148,7 +148,7 @@ def render_github_issue_markdown(
         [
             "",
             "---",
-            "> 💡 **開発者向けメモ**: このIssue上で顧客へ返信する場合は、コメント先頭に `/public` または `[顧客共有]` を付けて投稿してください（付いていないコメントは社内専用となり顧客へは公開されません）。",
+            "> 💡 **開発者向けメモ**: このIssue上でユーザーへ返信する場合は、コメント先頭に `/public` または `[ユーザー共有]` を付けて投稿してください（付いていないコメントは社内専用となりユーザーへは公開されません）。",
         ]
     )
     return "\n".join(lines)
@@ -167,7 +167,7 @@ def render_github_customer_comment(
     """Format a customer comment posted via the portal into a GitHub Issue comment."""
     lines = [
         f"{PORTAL_COMMENT_MARKER_PREFIX} {comment_id} -->",
-        f"**顧客コメント** — {author_name} (`{author_email}`)",
+        f"**ユーザーコメント** — {author_name} (`{author_email}`)",
         "",
         body.strip(),
     ]

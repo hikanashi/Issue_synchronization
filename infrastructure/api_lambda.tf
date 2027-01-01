@@ -157,7 +157,7 @@ resource "aws_apigatewayv2_integration" "lambda" {
   payload_format_version = "2.0"
 }
 
-# 顧客向けAPIルート（既存Cognito JWT Authorizerを強制）
+# ユーザー向けAPIルート（既存Cognito JWT Authorizerを強制）
 resource "aws_apigatewayv2_route" "customer_get" {
   api_id             = aws_apigatewayv2_api.http_api.id
   route_key          = "GET /api/{proxy+}"

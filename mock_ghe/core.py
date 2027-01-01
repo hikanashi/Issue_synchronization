@@ -33,7 +33,7 @@ LABELS_CATALOG: dict[str, dict[str, str]] = {
         "fg": "#0969da",
         "border": "#54aeff66",
         "dot": "#0969da",
-        "description": "【必須】顧客ポータル公開ホワイトリスト",
+        "description": "【必須】ユーザーポータル公開ホワイトリスト",
     },
     "category:feature": {
         "name": "category:feature",
@@ -105,7 +105,7 @@ LABELS_CATALOG: dict[str, dict[str, str]] = {
         "fg": "#57606a",
         "border": "#d0d7de",
         "dot": "#656d76",
-        "description": "社内タスク（顧客非公開）",
+        "description": "社内タスク（ユーザー非公開）",
     },
     "infra": {
         "name": "infra",
@@ -227,7 +227,7 @@ class MockGheStore:
                 "body": (
                     "## 作業概要\n\n"
                     "社内開発タスクです。`customer-portal` ラベルが付いていないため、"
-                    "顧客ポータルには一切公開されません。\n\n"
+                    "ユーザーポータルには一切公開されません。\n\n"
                     "- [x] 検証環境でのスナップショット取得\n"
                     "- [ ] メンテナンスウィンドウの社内調整\n"
                 ),

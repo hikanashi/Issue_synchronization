@@ -1,10 +1,10 @@
 output "portal_url" {
-  description = "顧客向け要望ポータルURL (CloudFront)"
+  description = "ユーザー向け要望ポータルURL (CloudFront)"
   value       = local.portal_base_url
 }
 
 output "api_base_url" {
-  description = "顧客向けAPIベースURL（CloudFront同一オリジン経由で /api/* をルーティング・IP制限対象）"
+  description = "ユーザー向けAPIベースURL（CloudFront同一オリジン経由で /api/* をルーティング・IP制限対象）"
   value       = local.portal_base_url
 }
 

@@ -298,7 +298,7 @@ def render_label_badge(name: str, *, href: str = "") -> str:
 
 def _render_portal_visibility_pill(labels: list[str]) -> str:
     if core.is_issue_portal_visible(labels):
-        return '<span class="portal-pill portal-pill-on">顧客ポータル公開中</span>'
+        return '<span class="portal-pill portal-pill-on">ユーザーポータル公開中</span>'
     return '<span class="portal-pill portal-pill-off">社内非公開</span>'
 
 
@@ -1137,7 +1137,7 @@ def _page_shell(
       </div>
       <div class="header-links">
         <span class="muted">Mock GHEC 開発者側シミュレーター</span>
-        <a class="btn btn-sm" href="http://localhost:3000" target="_blank" rel="noopener noreferrer">顧客ポータルを開く ↗</a>
+        <a class="btn btn-sm" href="http://localhost:3000" target="_blank" rel="noopener noreferrer">ユーザーポータルを開く ↗</a>
       </div>
     </div>
     <nav class="repo-tabs" aria-label="Repository navigation">
@@ -1359,7 +1359,7 @@ def render_issues_list_page(
           </a>
         </div>
         <div class="small muted">
-          <code>customer-portal</code> ＋ <code>category:*</code> 両方付与で顧客ポータル公開
+          <code>customer-portal</code> ＋ <code>category:*</code> 両方付与でユーザーポータル公開
         </div>
       </div>
       {''.join(rows_html) if rows_html else '<div class="empty-state"><strong>条件に一致する Issue はありません</strong><p class="small">絞り込み条件を解除するか、New issue から新規作成してください。</p></div>'}
@@ -1442,7 +1442,7 @@ def render_new_issue_page(
             {''.join(label_checks)}
           </div>
           <p class="small muted" style="margin:0">
-            顧客ポータルへ代理起票するには <code>customer-portal</code> と <code>category:*</code> の両方を選択してください。
+            ユーザーポータルへ代理起票するには <code>customer-portal</code> と <code>category:*</code> の両方を選択してください。
           </p>
         </div>
         <div class="sidebar-section">
@@ -1508,21 +1508,21 @@ def render_issue_detail_page(
         c_body = c["body"]
         c_author = c["author"]
         is_cust_sync = "<!-- portal-comment-id:" in c_body
-        is_pub = (not is_cust_sync) and c_body.lstrip().startswith(("/public", "[顧客共有]"))
+        is_pub = (not is_cust_sync) and c_body.lstrip().startswith(("/public", "[ユーザー共有]"))
 
         if is_cust_sync:
             card_cls = "comment-card comment-card-customer"
-            tag_html = '<span class="tag-cust">顧客ポータル同期</span>'
+            tag_html = '<span class="tag-cust">ユーザーポータル同期</span>'
             av_cls = "avatar avatar-bot"
-            av_txt = "顧客"
+            av_txt = "ユーザー"
         elif is_pub:
             card_cls = "comment-card comment-card-public"
-            tag_html = '<span class="tag-pub">顧客公開 (/public)</span>'
+            tag_html = '<span class="tag-pub">ユーザー公開 (/public)</span>'
             av_cls = "avatar avatar-dev"
             av_txt = "DEV"
         else:
             card_cls = "comment-card"
-            tag_html = '<span class="tag-int">社内専用メモ（顧客非公開）</span>'
+            tag_html = '<span class="tag-int">社内専用メモ（ユーザー非公開）</span>'
             av_cls = "avatar"
             av_txt = "DEV"
 
@@ -1551,7 +1551,7 @@ def render_issue_detail_page(
                 <div class="inline-edit-panel" id="{edit_panel_id}">
                   <form method="post" action="/sim/issues/{issue_number}/comments/{cid}/edit">
                     <label class="small muted" style="display:block;margin-bottom:6px">
-                      先頭の <code>/public</code> や <code>[顧客共有]</code> を外して更新すると、顧客ポータルから即座に取り消されます。
+                      先頭の <code>/public</code> や <code>[ユーザー共有]</code> を外して更新すると、ユーザーポータルから即座に取り消されます。
                     </label>
                     <textarea name="body" rows="4" required>{html.escape(c_body)}</textarea>
                     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
@@ -1709,7 +1709,7 @@ def render_issue_detail_page(
                 <button type="button" class="btn btn-sm" onclick="insertPublicPrefix('cmt-textarea')">/public を先頭に挿入</button>
               </div>
               <div class="composer-body">
-                <textarea id="cmt-textarea" name="body" rows="4" required placeholder="コメントを入力（先頭に /public または [顧客共有] を付けたコメントのみ顧客ポータルへ同期されます）"></textarea>
+                <textarea id="cmt-textarea" name="body" rows="4" required placeholder="コメントを入力（先頭に /public または [ユーザー共有] を付けたコメントのみユーザーポータルへ同期されます）"></textarea>
                 <div id="cmt-preview" class="composer-preview md-body"></div>
                 <div class="composer-footer">
                   <label class="small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
@@ -1757,7 +1757,7 @@ def render_issue_detail_page(
           <div class="sidebar-heading">Customer Portal Sync</div>
           <div class="portal-status-box {'is-public' if portal_visible else ''}">
             <div style="font-weight:600;margin-bottom:4px">
-              {'顧客ポータルに公開中' if portal_visible else '顧客ポータルには非公開'}
+              {'ユーザーポータルに公開中' if portal_visible else 'ユーザーポータルには非公開'}
             </div>
             <div class="muted">
               {'✓' if has_portal_lbl else '✗'} <code>customer-portal</code><br/>
