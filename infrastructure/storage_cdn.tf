@@ -67,7 +67,7 @@ resource "aws_cloudfront_origin_access_control" "frontend" {
   signing_protocol                  = "sigv4"
 }
 
-# 1. 顧客 IP CIDR 制限（var.allowed_cidrs 指定時のみ有効。許可外IPは 403 Forbidden でエッジ遮断）
+# 1. ユーザー IP CIDR 制限（var.allowed_cidrs 指定時のみ有効。許可外IPは 403 Forbidden でエッジ遮断）
 # 2. Next.js static export (trailingSlash: true) のサブパス (/new/, /requests/, /auth/callback/) で index.html を解決
 resource "aws_cloudfront_function" "viewer_guard" {
   name    = "${local.name_prefix}-viewer-guard"

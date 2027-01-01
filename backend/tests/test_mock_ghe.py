@@ -239,7 +239,7 @@ class MockGheTestCase(unittest.TestCase):
         self.assertIn("--bg-canvas: #ffffff", list_html)
         self.assertIn("New issue", list_html)
         self.assertIn("テスト要望", list_html)
-        self.assertIn("顧客ポータル公開中", list_html)
+        self.assertIn("ユーザーポータル公開中", list_html)
 
         new_html = ui.render_new_issue_page(store)
         self.assertIn("Create new issue", new_html)
@@ -249,7 +249,7 @@ class MockGheTestCase(unittest.TestCase):
         self.assertIn("two-col-layout", detail_html)
         self.assertIn("Labels / Milestone を適用", detail_html)
         self.assertIn("Update comment", detail_html)
-        self.assertIn("顧客公開 (/public)", detail_html)
+        self.assertIn("ユーザー公開 (/public)", detail_html)
         self.assertIn("<h3>背景</h3>", detail_html)
 
         ms_html = ui.render_milestones_page(store, state="open")

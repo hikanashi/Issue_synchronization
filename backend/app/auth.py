@@ -34,7 +34,7 @@ def extract_user_from_apigw_event(
             name = str(
                 claims.get("name")
                 or claims.get("cognito:username")
-                or (email.split("@")[0] if email else "顧客ユーザー")
+                or (email.split("@")[0] if email else "ユーザー")
             )
             return AuthenticatedUser(sub=sub, email=email, name=name)
 
@@ -51,7 +51,7 @@ def extract_user_from_apigw_event(
                     name=hdrs.get("x-dev-user-name", name_part),
                 )
         email = hdrs.get("x-dev-user-email", "customer@example.com")
-        name = hdrs.get("x-dev-user-name", "テスト顧客担当者")
+        name = hdrs.get("x-dev-user-name", "テストユーザー担当者")
         return AuthenticatedUser(sub="local-dev-user", email=email, name=name)
 
     return None

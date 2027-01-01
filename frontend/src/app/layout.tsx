@@ -3,7 +3,7 @@ import "./globals.css";
 import { AuthGate } from "@/components/AuthGate";
 
 export const metadata: Metadata = {
-  title: "顧客要望・リリース管理ポータル",
+  title: "ユーザー要望・リリース管理ポータル",
   description: "ご要望の登録・リリースマイルストーンの確認・開発チームとのコミュニケーション",
 };
 

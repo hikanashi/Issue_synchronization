@@ -504,7 +504,7 @@ class WebhookSyncService:
         if is_portal_echo_comment(raw_body):
             return {"status": "ignored", "action": "ignored_portal_echo_comment"}
 
-        # Opt-in visibility check: must start with /public or [顧客共有]
+        # Opt-in visibility check: must start with /public or [ユーザー共有]
         public_body = extract_public_comment_body(raw_body, self.config.public_comment_prefixes)
         if public_body is None:
             if existing_comment is not None:

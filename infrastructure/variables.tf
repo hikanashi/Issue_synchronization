@@ -203,7 +203,7 @@ variable "log_retention_days" {
 }
 
 variable "allowed_cidrs" {
-  description = "CloudFront Functions で許可する顧客送信元 IP / CIDR リスト（例: [\"203.0.113.10/32\"]）。空配列の場合はIP制限無効（初期疎通確認用）、1件以上指定すると許可外IPを 403 Forbidden で即時遮断します。"
+  description = "CloudFront Functions で許可するユーザー送信元 IP / CIDR リスト（例: [\"203.0.113.10/32\"]）。空配列の場合はIP制限無効（初期疎通確認用）、1件以上指定すると許可外IPを 403 Forbidden で即時遮断します。"
   type        = list(string)
   default     = []
 }

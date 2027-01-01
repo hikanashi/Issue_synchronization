@@ -4,7 +4,7 @@
 portal_label: "customer-portal"
 public_comment_prefixes:
   - "/public"
-  - "[顧客共有]"
+  - "[ユーザー共有]"
 
 # 複数の status ラベルが付いている場合は、後（下）に定義したものが優先されます。
 # 前のラベルを外さずに順次ラベルを追加するだけでステータスが進みます。
