@@ -14,6 +14,7 @@ function NewRequestContent() {
   const queryCategory = searchParams.get("category") || "";
   const [categories, setCategories] = useState<CategorySchema[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
+  const [appliedQueryCategory, setAppliedQueryCategory] = useState(queryCategory);
   const [title, setTitle] = useState("");
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -40,8 +41,8 @@ function NewRequestContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    if (!queryCategory || categories.length === 0) return;
+  if (categories.length > 0 && queryCategory !== appliedQueryCategory) {
+    setAppliedQueryCategory(queryCategory);
     if (
       queryCategory !== selectedCategoryId &&
       categories.some((c) => c.id === queryCategory)
@@ -50,8 +51,7 @@ function NewRequestContent() {
       setAnswers({});
       setError(null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryCategory, categories]);
+  }
 
   const currentCategory = categories.find((c) => c.id === selectedCategoryId);
 

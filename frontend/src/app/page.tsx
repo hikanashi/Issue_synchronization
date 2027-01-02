@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { fetchCategories, fetchMilestones, fetchRequests } from "@/lib/api";
@@ -23,14 +23,23 @@ function RequestListContent() {
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>("");
   const [groupBy, setGroupBy] = useState<"none" | "milestone" | "category">("none");
 
-  const [loading, setLoading] = useState(true);
   const [categoryError, setCategoryError] = useState<string | null>(null);
-  const [requestError, setRequestError] = useState<string | null>(null);
   const [milestoneError, setMilestoneError] = useState<string | null>(null);
-  const requestSeqRef = useRef(0);
-  const milestoneSeqRef = useRef(0);
-  const activeRequestAbortRef = useRef<AbortController | null>(null);
-  const activeMilestoneAbortRef = useRef<AbortController | null>(null);
+
+  const [refreshCount, setRefreshCount] = useState(0);
+  const requestKey = JSON.stringify([
+    selectedCategory,
+    selectedMilestone,
+    selectedStatus,
+    debouncedSearchQuery,
+    refreshCount,
+  ]);
+  const [settledRequest, setSettledRequest] = useState<{
+    key: string;
+    error: string | null;
+  } | null>(null);
+  const loading = settledRequest?.key !== requestKey;
+  const requestError = loading ? null : settledRequest.error;
 
   useEffect(() => {
     setActiveCategory(selectedCategory);
@@ -49,86 +58,55 @@ function RequestListContent() {
       });
   }, []);
 
-  const loadRequests = useCallback(async () => {
-    activeRequestAbortRef.current?.abort();
+  useEffect(() => {
     const controller = new AbortController();
-    activeRequestAbortRef.current = controller;
-    const seq = ++requestSeqRef.current;
-
-    setLoading(true);
-    setRequestError(null);
-    try {
-      const items = await fetchRequests(
-        {
-          category_id: selectedCategory || undefined,
-          milestone: selectedMilestone || undefined,
-          status: selectedStatus || undefined,
-          q: debouncedSearchQuery || undefined,
-        },
-        controller.signal
-      );
-      if (seq !== requestSeqRef.current) return;
-      setRequests(items);
-    } catch (err) {
-      if (
-        controller.signal.aborted ||
-        seq !== requestSeqRef.current
-      ) {
-        return;
-      }
-      setRequestError(
-        err instanceof Error ? err.message : "要望一覧の取得に失敗しました"
-      );
-    } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [selectedCategory, selectedMilestone, selectedStatus, debouncedSearchQuery]);
-
-  const loadMilestones = useCallback(async () => {
-    activeMilestoneAbortRef.current?.abort();
-    const controller = new AbortController();
-    activeMilestoneAbortRef.current = controller;
-    const seq = ++milestoneSeqRef.current;
-    try {
-      const items = await fetchMilestones(controller.signal);
-      if (seq !== milestoneSeqRef.current) return;
-      setMilestones(items);
-      setMilestoneError(null);
-      setSelectedMilestone((current) =>
-        current &&
-        current !== "unassigned" &&
-        !items.some((m) => String(m.milestone_id) === current)
-          ? ""
-          : current
-      );
-    } catch (err) {
-      if (
-        controller.signal.aborted ||
-        seq !== milestoneSeqRef.current
-      ) {
-        return;
-      }
-      setMilestoneError(
-        err instanceof Error ? err.message : "マイルストーン一覧の取得に失敗しました"
-      );
-    }
-  }, []);
+    fetchRequests(
+      {
+        category_id: selectedCategory || undefined,
+        milestone: selectedMilestone || undefined,
+        status: selectedStatus || undefined,
+        q: debouncedSearchQuery || undefined,
+      },
+      controller.signal
+    )
+      .then((items) => {
+        if (controller.signal.aborted) return;
+        setRequests(items);
+        setSettledRequest({ key: requestKey, error: null });
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setSettledRequest({
+          key: requestKey,
+          error: err instanceof Error ? err.message : "要望一覧の取得に失敗しました",
+        });
+      });
+    return () => controller.abort();
+  }, [selectedCategory, selectedMilestone, selectedStatus, debouncedSearchQuery, requestKey]);
 
   useEffect(() => {
-    void loadRequests();
-    return () => {
-      activeRequestAbortRef.current?.abort();
-    };
-  }, [loadRequests]);
-
-  useEffect(() => {
-    void loadMilestones();
-    return () => {
-      activeMilestoneAbortRef.current?.abort();
-    };
-  }, [loadMilestones]);
+    const controller = new AbortController();
+    fetchMilestones(controller.signal)
+      .then((items) => {
+        if (controller.signal.aborted) return;
+        setMilestones(items);
+        setMilestoneError(null);
+        setSelectedMilestone((current) =>
+          current &&
+          current !== "unassigned" &&
+          !items.some((m) => String(m.milestone_id) === current)
+            ? ""
+            : current
+        );
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setMilestoneError(
+          err instanceof Error ? err.message : "マイルストーン一覧の取得に失敗しました"
+        );
+      });
+    return () => controller.abort();
+  }, [refreshCount]);
 
   useEffect(() => {
     const timeout = window.setTimeout(
@@ -138,10 +116,7 @@ function RequestListContent() {
     return () => window.clearTimeout(timeout);
   }, [searchQuery]);
 
-  const refreshData = useCallback(() => {
-    void loadRequests();
-    void loadMilestones();
-  }, [loadRequests, loadMilestones]);
+  const refreshData = useCallback(() => setRefreshCount((count) => count + 1), []);
 
   useEffect(() => {
     const handleRefresh = () => {
