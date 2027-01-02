@@ -34,7 +34,7 @@
 | `node` / `npm` | Node.js 22.24.0 | Next.js の静的ビルドと lint |
 | `curl`, `jq`, `openssl`, `gh` | [Dockerfile.tools](../backend/Dockerfile.tools) を参照 | GitHub API 操作など |
 
-> ESLint 10 では、Next.js の設定が使用する一部プラグインの peer dependency 警告が表示されます。通常の `npm ci` は成功しますが、`strict-peer-deps` を有効にすると失敗します。[Next.js の ESLint ドキュメント](https://nextjs.org/docs/app/api-reference/config/eslint)も参照してください。
+> Next.js の lint 設定が使用する3つのプラグインは、ESLint 10 への対応をまだ宣言していません。`frontend/package.json` の `overrides` で ESLint 10 を指定しているため、`npm ci` と `npm ci --strict-peer-deps` は警告なしで成功します。理由と撤去条件は [ADR-0007](./adr/0007-nextjs-16-eslint-10.md) を参照してください。
 
 ### 0.2 ツールコンテナの起動
 

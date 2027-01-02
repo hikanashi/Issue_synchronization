@@ -10,5 +10,5 @@
 | [ADR-0004](./0004-split-config-and-local-docker-stack.md) | 設定ファイル分割・Docker Compose分割とRustFSの採用 | Accepted | 1カテゴリ1ファイルYAML、サービス別Composeファイル、MinIOからRustFSへの置換、Mock GHECシミュレーターを採用 |
 | [ADR-0005](./0005-third-party-access-restriction-options.md) | 第三者アクセス制限（CloudFront Functions IP 制限と入口分離） | Accepted | CloudFront Functions で `/*`・`/api/*` を IP 制限し、`X-Origin-Verify` で直叩きを遮断（Webhook は署名＋リポジトリ名検証で分離） |
 | [ADR-0006](./0006-dedicated-s3-bucket-for-attachments.md) | 添付ファイル保管への新規専用 S3 バケット採用 | Accepted | 既存 S3/RDS への影響ゼロ・SVG/Mermaid/DynamoDBバイナリ+GitHub添付の制約を踏まえ、新規専用プライベート S3 バケットを採用 |
-| [ADR-0007](./0007-nextjs-16-eslint-10.md) | Next.js 16 と ESLint 10 の採用 | Accepted | PostCSS の脆弱性対応と lint の移行方針、Node.js の要件、残る警告を記録 |
+| [ADR-0007](./0007-nextjs-16-eslint-10.md) | Next.js 16 と ESLint 10 の採用 | Accepted | PostCSS の脆弱性対応と lint の移行方針、Node.js の要件、lint 警告と peer dependency への対応を記録 |
 | [ADR-0008](./0008-containerized-tooling.md) | 開発・テスト・デプロイ用ツールのコンテナ化 | Accepted | Docker Compose にツールを集約し、ホストの言語ランタイムとデプロイ CLI を不要にする |
