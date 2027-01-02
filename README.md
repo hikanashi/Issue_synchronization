@@ -60,6 +60,7 @@ docker compose up --build
 .
 ├── .github/
 │   └── skills/                # GitHub Copilot / Antigravity 共通 Agent Skills
+│       ├── apple-hig/              # Apple HIG に沿った画面の設計基準と検査スクリプト（.claude/skills からもリンク）
 │       ├── dynamodb-and-ghe-sync/  # Backend（DynamoDB / FastAPI / GHEC 同期）ガードレール
 │       └── setup-environment/      # 対話型・環境セットアップスキル
 ├── compose.yaml               # ルート Compose 定義（include で各サービスを統合）
