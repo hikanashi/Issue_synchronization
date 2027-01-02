@@ -189,6 +189,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => {
                 signOutAndRedirect();
+                // Clearing the session re-arms the automatic login, which would cancel the logout navigation.
+                redirectTriggeredRef.current = true;
                 if (devAuth) {
                   setSession(null);
                 }
