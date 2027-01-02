@@ -267,7 +267,7 @@ function RequestDetailContent() {
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-footnote text-label-secondary">
                     <span
                       className={`rounded-full px-2.5 py-1 text-caption font-semibold ${
-                        isDev ? "bg-accent/10 text-accent" : "bg-inset text-label"
+                        isDev ? "bg-label text-surface" : "bg-inset text-label"
                       }`}
                     >
                       {isDev ? "開発チーム" : "お客様"}

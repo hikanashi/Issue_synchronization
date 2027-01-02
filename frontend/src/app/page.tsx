@@ -192,6 +192,9 @@ function RequestListContent() {
   const filtered = Boolean(
     selectedCategory || selectedMilestone || selectedStatus || debouncedSearchQuery
   );
+  const emptyMessage = filtered
+    ? "条件に一致する要望はありません。"
+    : "まだ要望はありません。";
   const clearFilters = () => {
     setSelectedCategory("");
     setSelectedMilestone("");
@@ -216,16 +219,32 @@ function RequestListContent() {
             リリースマイルストーン
           </h2>
           <div className="-mx-4 flex gap-3 overflow-x-auto px-4 py-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 md:grid-cols-3">
-            {milestones.map((ms) => {
-              const active = selectedMilestone === String(ms.milestone_id);
+            {[
+              ...milestones.map((ms) => ({
+                value: String(ms.milestone_id),
+                title: ms.title,
+                detail: [
+                  ms.state === "closed" ? "リリース済" : "進行中",
+                  ms.due_on && `予定日 ${formatCalendarDate(ms.due_on)}`,
+                ]
+                  .filter(Boolean)
+                  .join(" ・ "),
+                description: ms.description,
+              })),
+              {
+                value: "unassigned",
+                title: "未割当",
+                detail: "リリース時期を調整中の要望",
+                description: "",
+              },
+            ].map((card) => {
+              const active = selectedMilestone === card.value;
               return (
                 <button
-                  key={ms.milestone_id}
+                  key={card.value}
                   type="button"
                   aria-pressed={active}
-                  onClick={() =>
-                    setSelectedMilestone(active ? "" : String(ms.milestone_id))
-                  }
+                  onClick={() => setSelectedMilestone(active ? "" : card.value)}
                   className={`card flex w-64 shrink-0 flex-col items-start gap-1 border-2 p-4 text-left transition-colors sm:w-auto ${
                     active ? "border-accent" : "border-transparent hover:border-separator"
                   }`}
@@ -235,15 +254,12 @@ function RequestListContent() {
                       name={active ? "check" : "milestone"}
                       className="mt-0.5 h-4 w-4 text-accent"
                     />
-                    <span className="min-w-0 break-words">{ms.title}</span>
+                    <span className="min-w-0 break-words">{card.title}</span>
                   </span>
-                  <span className="text-footnote text-label-secondary">
-                    {ms.state === "closed" ? "リリース済" : "進行中"}
-                    {ms.due_on && ` ・ 予定日 ${formatCalendarDate(ms.due_on)}`}
-                  </span>
-                  {ms.description && (
+                  <span className="text-footnote text-label-secondary">{card.detail}</span>
+                  {card.description && (
                     <span className="line-clamp-2 text-footnote text-label-secondary">
-                      {ms.description}
+                      {card.description}
                     </span>
                   )}
                 </button>
@@ -289,7 +305,7 @@ function RequestListContent() {
           })}
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="space-y-1 text-footnote text-label-secondary">
             <span>対応状況</span>
             <select
@@ -310,23 +326,6 @@ function RequestListContent() {
                 <option value="released">完了（リリース済）</option>
                 <option value="not_planned">完了（リリースなし）</option>
               </optgroup>
-            </select>
-          </label>
-
-          <label className="space-y-1 text-footnote text-label-secondary">
-            <span>マイルストーン</span>
-            <select
-              value={selectedMilestone}
-              onChange={(e) => setSelectedMilestone(e.target.value)}
-              className="field"
-            >
-              <option value="">すべて</option>
-              <option value="unassigned">未割当</option>
-              {milestones.map((m) => (
-                <option key={m.milestone_id} value={String(m.milestone_id)}>
-                  {m.title}
-                </option>
-              ))}
             </select>
           </label>
 
@@ -356,12 +355,16 @@ function RequestListContent() {
         <ErrorMessage onRetry={refreshData}>{requestError}</ErrorMessage>
       )}
 
+      <p role="status" className="sr-only">
+        {loading || requestError ? "" : requests.length === 0 ? emptyMessage : `${requests.length}件`}
+      </p>
+
       {requestError && (requests.length === 0 || loadedFilterKey !== filterKey) ? null : loading && requests.length === 0 ? (
         <LoadingMessage>要望を読み込んでいます</LoadingMessage>
       ) : requests.length === 0 ? (
         <div className="card space-y-4 p-8 text-center">
           <p className="text-body text-label-secondary">
-            {filtered ? "条件に一致する要望はありません。" : "まだ要望はありません。"}
+            {emptyMessage}
           </p>
           {filtered ? (
             <button type="button" onClick={clearFilters} className="btn btn-secondary">
@@ -380,10 +383,7 @@ function RequestListContent() {
       ) : (
         <div className="space-y-3" aria-busy={loading}>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p
-              role="status"
-              className="flex items-center gap-2 text-subhead text-label-secondary"
-            >
+            <p className="flex items-center gap-2 text-subhead text-label-secondary">
               {loading ? (
                 <>
                   <Spinner />

@@ -13,17 +13,20 @@ const PALETTE =
 const COLOR_UTILITY =
   "(?:bg|text|border(?:-[trblxyse])?|divide|outline|ring(?:-offset)?|shadow|fill|stroke|from|via|to|accent|caret|decoration|placeholder)";
 const HEX = "#(?:[\\da-f]{8}|[\\da-f]{6}|[\\da-f]{3,4})\\b";
-const COLOR_FUNCTION = "(?:rgb|hsl|hwb|lab|lch|oklab|oklch)a?\\(";
+const COLOR_FUNCTION = "(?:rgb|hsl|hwb|lab|lch|oklab|oklch)a?\\((?!var\\()";
+const NAMED_COLOR =
+  "white|black|silver|gray|grey|red|maroon|yellow|olive|lime|green|aqua|cyan|teal|blue|navy|fuchsia|magenta|purple|orange|pink|brown";
 const FIXED_COLOR = "固定色です。用途の名前が付いたトークンを使ってください";
 const SOURCE_RULES = [
   [
     new RegExp(`\\b${COLOR_UTILITY}-(?:(?:${PALETTE})-\\d{2,3}|white|black)\\b`, "g"),
     FIXED_COLOR,
   ],
-  [new RegExp(`\\b${COLOR_UTILITY}-\\[(?:${HEX}|${COLOR_FUNCTION})`, "gi"), FIXED_COLOR],
-  [new RegExp(`(?:["'\`]|:\\s*)(?:${HEX}|${COLOR_FUNCTION})`, "gi"), FIXED_COLOR],
+  [new RegExp(`\\b${COLOR_UTILITY}-\\[(?:color:)?(?:${HEX}|${COLOR_FUNCTION}|[a-z]+\\])`, "gi"), FIXED_COLOR],
+  [new RegExp(`(?<!href=)(?:["'\`]|[:,\\s])(?:${HEX}|${COLOR_FUNCTION})`, "gi"), FIXED_COLOR],
+  [new RegExp(`\\b(?:color|background|border|outline|fill|stroke)[\\w-]*:\\s*["'\`]?(?:[\\w.]+ )*(?:${NAMED_COLOR})\\b`, "gi"), FIXED_COLOR],
   [
-    /\btext-(?:xs|sm|base|lg|[2-9]?xl|\[\d[^\]]*\])(?![\w-])/g,
+    /\btext-(?:xs|sm|base|lg|[2-9]?xl|\[(?:length:)?\d[^\]]*\])(?![\w-])|\bfont-?size:/gi,
     "規定外の文字サイズです。text-body などを使ってください",
   ],
   [
@@ -35,7 +38,10 @@ const SOURCE_RULES = [
 for (const entry of readdirSync(join(frontend, "src"), { recursive: true })) {
   if (!/\.(?:tsx?|css)$/.test(entry)) continue;
   const file = join(frontend, "src", entry);
-  readFileSync(file, "utf8").split("\n").forEach((line, index) => {
+  const source = readFileSync(file, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ""))
+    .replace(/(^|\s)\/\/.*$/gm, "$1");
+  source.split("\n").forEach((line, index) => {
     for (const [pattern, message] of SOURCE_RULES) {
       for (const [found] of line.matchAll(pattern)) {
         problems.push(`${relative(root, file)}:${index + 1} "${found}" ${message}`);
@@ -57,7 +63,17 @@ const readTokens = (query) => {
   );
 };
 
+const REQUIRED_TOKENS = [
+  "canvas", "surface", "inset", "label", "label-secondary", "control-border",
+  "accent", "accent-fill", "on-accent", "danger",
+];
+
 const light = readTokens();
+const missing = REQUIRED_TOKENS.filter((name) => !light[name]);
+if (missing.length > 0) {
+  console.error(`globals.css の :root に、次のトークンがありません: ${missing.join(", ")}`);
+  process.exit(1);
+}
 const dark = { ...light, ...readTokens("(prefers-color-scheme: dark)") };
 const moreLight = { ...light, ...readTokens("(prefers-contrast: more)") };
 const moreDark = {
@@ -90,6 +106,7 @@ for (const [theme, tokens] of Object.entries({ light, dark, moreLight, moreDark 
     }
     check(`control-border / ${base}`, tokens["control-border"], tokens[base], 3);
   }
+  check("label と surface の反転", tokens.surface, tokens.label, 4.5);
   check("on-accent / accent-fill", tokens["on-accent"], tokens["accent-fill"], 4.5);
   for (const name of Object.keys(tokens)) {
     if (!/^(accent|danger|status-.+)$/.test(name)) continue;

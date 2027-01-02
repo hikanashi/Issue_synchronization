@@ -37,7 +37,7 @@ export function ErrorMessage({
       <Icon name="alert" />
       <span className="min-w-0 flex-1 break-words">{children}</span>
       {onRetry && (
-        <button type="button" onClick={onRetry} className="btn btn-plain">
+        <button type="button" onClick={onRetry} className="btn bg-surface text-accent hover:bg-inset">
           再試行
         </button>
       )}

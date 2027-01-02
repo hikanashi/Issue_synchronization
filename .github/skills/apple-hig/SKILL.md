@@ -53,8 +53,8 @@ HIG はネイティブアプリ向けの文書である。数値の単位 pt は
 
 | 対象 | 基準 |
 | :--- | :--- |
-| タッチ操作 | 44×44 以上 |
-| マウス操作 | 28×28 以上。ポータルの規則では 36 以上 |
+| タッチ操作 | 44×44 以上。HIG の iOS の既定値（最小値は 28×28） |
+| マウス操作 | 36×36 以上。ポータルの規則（HIG の macOS の既定値は 28×28、最小値は 20×20） |
 | 17pt までの文字 | コントラスト比 4.5:1 以上 |
 | 18pt 以上の文字、太字 | コントラスト比 3:1 以上 |
 
@@ -71,7 +71,7 @@ HIG はネイティブアプリ向けの文書である。数値の単位 pt は
 - 重要な内容を上と先頭側に置く。関連する項目は余白、カード、区切り線でまとめる。
 - 各画面に、内容を表す短い見出し（`h1`）を一つ置く。
 - 幅が狭いときは並べ方を変える。機能は減らさない。
-- 半透明の素材はヘッダーだけに使い、内容の領域には使わない（[Materials](https://developer.apple.com/design/human-interface-guidelines/materials)）。
+- HIG は Liquid Glass を内容の領域に使わないよう求めている（[Materials](https://developer.apple.com/design/human-interface-guidelines/materials)）。ポータルの規則では、ほかの半透明の素材も含めてヘッダーだけに使う。
 
 ### ボタン（[Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons)）
 
@@ -114,7 +114,7 @@ HIG はネイティブアプリ向けの文書である。数値の単位 pt は
 
 ## 6. 検証手順
 
-1. 検査スクリプトを実行する。固定色、規定外の文字サイズ、絵文字、トークンのコントラスト比を検査する。
+1. 検査スクリプトを実行する。固定色、規定外の文字サイズ、絵文字、トークンのコントラスト比を検査する。画面上の重なりや、要素を重ねた部分のコントラスト比は検査しない。
 
    ```bash
    node .github/skills/apple-hig/scripts/check_ui_rules.mjs
