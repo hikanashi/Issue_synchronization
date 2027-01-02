@@ -6,6 +6,9 @@ import Link from "next/link";
 import { fetchRequestDetail, postComment } from "@/lib/api";
 import { setActiveCategory } from "@/lib/categorySelection";
 import type { Attachment, RequestDetail } from "@/lib/types";
+import { formatCalendarDate, formatDateTime } from "@/lib/format";
+import { ErrorMessage, LoadingMessage, Spinner } from "@/components/Feedback";
+import { Icon } from "@/components/Icon";
 import { StatusBadge } from "@/components/StatusBadge";
 import { MarkdownView } from "@/components/MarkdownView";
 import { AttachmentUploader } from "@/components/AttachmentUploader";
@@ -19,8 +22,8 @@ function AttachmentGallery({
 }) {
   if (!attachments || attachments.length === 0) return null;
   return (
-    <div className="pt-3 border-t border-slate-100 space-y-2">
-      <div className="text-xs font-semibold text-slate-600">添付ファイル</div>
+    <div className="space-y-2 border-t border-separator pt-4">
+      <h3 className="text-subhead font-semibold">添付ファイル</h3>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {attachments.map((att) => {
           const isImage = att.content_type.startsWith("image/");
@@ -29,10 +32,10 @@ function AttachmentGallery({
             <div
               key={att.attachment_id}
               id={`attachment-${att.attachment_id}`}
-              className={`border rounded-lg p-2.5 space-y-2 transition ${
+              className={`space-y-2 rounded-xl border-2 p-3 transition-colors ${
                 isHighlighted
-                  ? "border-blue-500 ring-2 ring-blue-200 bg-blue-50/40"
-                  : "border-slate-200 bg-slate-50"
+                  ? "border-accent bg-accent/10"
+                  : "border-transparent bg-inset"
               }`}
             >
               {isImage && att.download_url && (
@@ -45,20 +48,20 @@ function AttachmentGallery({
                   <img
                     src={att.download_url}
                     alt={att.filename}
-                    className="max-h-48 rounded border border-slate-200 object-contain bg-white"
+                    className="max-h-48 max-w-full rounded-lg object-contain"
                   />
                 </a>
               )}
-              <div className="flex items-center justify-between text-xs">
-                <span className="truncate font-medium text-slate-700">
-                  📎 {att.filename}
-                </span>
+              <div className="flex items-center gap-2">
+                <Icon name="attachment" className="h-4 w-4 text-label-secondary" />
+                <span className="min-w-0 flex-1 break-all text-footnote">{att.filename}</span>
                 {att.download_url && (
                   <a
                     href={att.download_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-blue-600 hover:underline shrink-0 ml-2"
+                    aria-label={`${att.filename} を開く`}
+                    className="btn btn-plain"
                   >
                     開く
                   </a>
@@ -76,8 +79,13 @@ function RequestDetailContent() {
   const searchParams = useSearchParams();
   const requestId = searchParams.get("id") || "";
 
-  const [detail, setDetail] = useState<RequestDetail | null>(null);
+  const [loaded, setLoaded] = useState<{ requestId: string; detail: RequestDetail } | null>(
+    null
+  );
+  const detail = loaded?.requestId === requestId ? loaded.detail : null;
   const [error, setError] = useState<string | null>(null);
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [commentSent, setCommentSent] = useState(false);
   const [highlightedAttachmentId, setHighlightedAttachmentId] = useState<string>("");
 
   const [commentBody, setCommentBody] = useState("");
@@ -97,7 +105,7 @@ function RequestDetailContent() {
     fetchRequestDetail(requestId)
       .then((data) => {
         if (!active) return;
-        setDetail(data);
+        setLoaded({ requestId, detail: data });
         setError(null);
         setActiveCategory(data.category_id);
       })
@@ -141,7 +149,8 @@ function RequestDetailContent() {
     if (!commentBody.trim() && commentAttachments.length === 0) return;
 
     setPosting(true);
-    setError(null);
+    setCommentError(null);
+    setCommentSent(false);
     try {
       await postComment(detail.request_id, {
         body: commentBody,
@@ -149,89 +158,85 @@ function RequestDetailContent() {
       });
       setCommentBody("");
       setCommentAttachments([]);
+      setCommentSent(true);
       refreshDetail();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "コメント投稿に失敗しました");
+      setCommentError(err instanceof Error ? err.message : "コメント投稿に失敗しました");
     } finally {
       setPosting(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="py-12 text-center text-sm text-slate-500">
-        要望詳細を読み込み中...
-      </div>
-    );
+  if (loading && !detail) {
+    return <LoadingMessage>要望を読み込んでいます</LoadingMessage>;
   }
+
+  const backLink = (
+    <Link href="/" className="btn btn-plain -ml-2">
+      <Icon name="back" />
+      要望一覧
+    </Link>
+  );
 
   if (!requestId || !detail) {
     return (
-      <div className="max-w-3xl mx-auto space-y-4">
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-          {requestId ? error || "要望が見つかりません。" : "要望IDが指定されていません。"}
-        </div>
-        <Link href="/" className="text-xs text-blue-600 hover:underline">
-          ← 要望一覧へ戻る
-        </Link>
+      <div className="mx-auto max-w-4xl space-y-4">
+        {backLink}
+        <ErrorMessage onRetry={requestId ? refreshDetail : undefined}>
+          {requestId ? error || "要望が見つかりません。" : "要望が指定されていません。"}
+        </ErrorMessage>
       </div>
     );
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="mx-auto max-w-4xl space-y-6" aria-busy={loading}>
       <div className="flex items-center justify-between">
-        <Link href="/" className="text-xs text-slate-600 hover:underline">
-          ← 要望一覧へ戻る
-        </Link>
+        {backLink}
         <button
           type="button"
           onClick={refreshDetail}
-          className="text-xs text-blue-600 hover:underline"
+          disabled={loading}
+          className="btn btn-plain"
         >
-          ↻ 最新状態に更新
+          {loading ? <Spinner /> : <Icon name="refresh" />}
+          更新
         </button>
       </div>
 
-      {/* 要望ヘッダ＆本文 */}
-      <article className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
+      {error && <ErrorMessage onRetry={refreshDetail}>{error}</ErrorMessage>}
+
+      <article className="card space-y-4 p-4 sm:p-6">
+        <h1 className="break-words text-title">{detail.title}</h1>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-footnote text-label-secondary">
           <StatusBadge status={detail.status} label={detail.status_label} />
-          <span className="text-xs px-2.5 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-            {detail.category_name}
+          <span>{detail.category_name}</span>
+          <span className="inline-flex items-center gap-1">
+            <Icon name="milestone" className="h-4 w-4" />
+            {detail.milestone_title
+              ? `リリース予定 ${detail.milestone_title}${
+                  detail.milestone_due_on
+                    ? `（${formatCalendarDate(detail.milestone_due_on)}）`
+                    : ""
+                }`
+              : "マイルストーン未定"}
           </span>
-          {detail.milestone_title ? (
-            <span className="text-xs px-2.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
-              🎯 リリース予定: {detail.milestone_title}
-              {detail.milestone_due_on ? ` (${detail.milestone_due_on})` : ""}
-            </span>
-          ) : (
-            <span className="text-xs px-2.5 py-0.5 rounded bg-slate-50 text-slate-500 border border-slate-200">
-              マイルストーン未定
-            </span>
-          )}
         </div>
 
-        <h1 className="text-xl font-bold text-slate-900">{detail.title}</h1>
-
         {detail.is_closed && (
-          <div
-            className={`rounded-lg border px-4 py-2.5 text-xs font-medium ${
-              detail.close_reason === "not_planned"
-                ? "bg-slate-100 border-slate-300 text-slate-700"
-                : "bg-emerald-50 border-emerald-200 text-emerald-800"
-            }`}
-          >
+          <p className="flex items-start gap-2 rounded-xl bg-inset px-4 py-3 text-subhead">
+            <Icon name={detail.close_reason === "not_planned" ? "slash" : "check"} />
             {detail.close_reason === "not_planned"
-              ? "⊘ この要望は「リリースなし」としてクローズ（完了）されました。"
-              : "✓ この要望は対応・リリース完了としてクローズされました。"}
-          </div>
+              ? "この要望は、リリースなしで完了しました。"
+              : "この要望は、対応とリリースが完了しました。"}
+          </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 pb-3 border-b border-slate-100">
-          <span>登録者: {detail.created_by_name}</span>
-          <span>登録日時: {detail.created_at.slice(0, 16).replace("T", " ")}</span>
-          <span>最終更新: {detail.updated_at.slice(0, 16).replace("T", " ")}</span>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-separator pb-4 text-footnote text-label-secondary">
+          <span className="break-all">登録者 {detail.created_by_name}</span>
+          <span>登録 {formatDateTime(detail.created_at)}</span>
+          <span>更新 {formatDateTime(detail.updated_at)}</span>
         </div>
 
         <MarkdownView content={detail.customer_markdown} />
@@ -241,47 +246,34 @@ function RequestDetailContent() {
         />
       </article>
 
-      {/* コメントスレッド */}
-      <section className="space-y-4">
-        <h2 className="text-sm font-bold text-slate-800">
-          やり取り・コメント ({detail.comments.length}件)
+      <section aria-labelledby="comments-heading" className="space-y-4">
+        <h2 id="comments-heading" className="text-headline">
+          コメント{" "}
+          <span className="text-footnote font-normal text-label-secondary">
+            {detail.comments.length}件
+          </span>
         </h2>
 
         {detail.comments.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500">
-            まだコメントはありません。追加のご連絡や質問があれば下記フォームから投稿できます。
-          </div>
+          <p className="card p-6 text-center text-subhead text-label-secondary">
+            まだコメントはありません。追加の連絡や質問は、下の欄から送信できます。
+          </p>
         ) : (
-          <div className="space-y-3">
+          <ul className="space-y-3">
             {detail.comments.map((cmt) => {
               const isDev = cmt.author_type === "developer";
               return (
-                <div
-                  key={cmt.comment_id}
-                  className={`rounded-xl border p-5 space-y-3 ${
-                    isDev
-                      ? "bg-emerald-50/40 border-emerald-200"
-                      : "bg-white border-slate-200"
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`px-2 py-0.5 rounded font-semibold ${
-                          isDev
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-blue-50 text-blue-700"
-                        }`}
-                      >
-                        {isDev ? "開発チーム" : "お客様"}
-                      </span>
-                      <span className="font-medium text-slate-800">
-                        {cmt.author_name}
-                      </span>
-                    </div>
-                    <span className="text-slate-400">
-                      {cmt.created_at.slice(0, 16).replace("T", " ")}
+                <li key={cmt.comment_id} className="card space-y-3 p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-footnote text-label-secondary">
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-caption font-semibold ${
+                        isDev ? "bg-accent/10 text-accent" : "bg-inset text-label"
+                      }`}
+                    >
+                      {isDev ? "開発チーム" : "お客様"}
                     </span>
+                    <span className="break-all text-label">{cmt.author_name}</span>
+                    <span>{formatDateTime(cmt.created_at)}</span>
                   </div>
 
                   <MarkdownView content={cmt.body} />
@@ -289,39 +281,39 @@ function RequestDetailContent() {
                     attachments={cmt.attachments}
                     highlightedId={highlightedAttachmentId}
                   />
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
 
-        {error && (
-          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-            {error}
+        <form onSubmit={handleCommentSubmit} className="card space-y-4 p-4 sm:p-5">
+          <div>
+            <label htmlFor="comment-body" className="mb-1 block text-subhead font-semibold">
+              コメントを追加
+            </label>
+            <textarea
+              id="comment-body"
+              rows={4}
+              value={commentBody}
+              onChange={(e) => {
+                setCommentBody(e.target.value);
+                setCommentSent(false);
+              }}
+              placeholder="例：補足事項、追加の質問"
+              className="field"
+            />
           </div>
-        )}
-
-        {/* コメント投稿フォーム */}
-        <form
-          onSubmit={handleCommentSubmit}
-          className="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
-        >
-          <h3 className="text-sm font-semibold text-slate-800">
-            コメント・追加資料を投稿する
-          </h3>
-          <textarea
-            rows={4}
-            value={commentBody}
-            onChange={(e) => setCommentBody(e.target.value)}
-            placeholder="開発チームへのご連絡・補足事項・ご質問を入力してください..."
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-          />
           <AttachmentUploader
             attachments={commentAttachments}
             onChange={setCommentAttachments}
             onUploadingChange={setUploading}
           />
-          <div className="flex justify-end">
+          {commentError && <ErrorMessage>{commentError}</ErrorMessage>}
+          <div className="flex items-center justify-end gap-3">
+            <p role="status" className="text-subhead text-label-secondary">
+              {commentSent && "コメントを送信しました。"}
+            </p>
             <button
               type="submit"
               disabled={
@@ -329,12 +321,13 @@ function RequestDetailContent() {
                 uploading ||
                 (!commentBody.trim() && commentAttachments.length === 0)
               }
-              className="px-5 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
+              className="btn btn-primary"
             >
+              {(posting || uploading) && <Spinner />}
               {posting
-                ? "送信中..."
+                ? "送信しています"
                 : uploading
-                  ? "アップロード完了待ち..."
+                  ? "アップロードを待っています"
                   : "コメントを送信"}
             </button>
           </div>
@@ -346,13 +339,7 @@ function RequestDetailContent() {
 
 export default function RequestDetailPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="py-12 text-center text-sm text-slate-500">
-          読み込み中...
-        </div>
-      }
-    >
+    <Suspense fallback={<LoadingMessage>要望を読み込んでいます</LoadingMessage>}>
       <RequestDetailContent />
     </Suspense>
   );

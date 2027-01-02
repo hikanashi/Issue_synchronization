@@ -14,7 +14,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="ja">
-      <body className="antialiased text-slate-900 bg-slate-50">
+      <body className="bg-canvas font-sans text-body text-label antialiased">
         <AuthGate>{children}</AuthGate>
       </body>
     </html>

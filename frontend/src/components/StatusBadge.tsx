@@ -1,38 +1,29 @@
-"use client";
-
 import React from "react";
+import { Icon, type IconName } from "@/components/Icon";
 
-const STATUS_STYLES: Record<string, string> = {
-  open: "bg-blue-50 text-blue-700 border-blue-200",
-  in_review: "bg-amber-50 text-amber-700 border-amber-200",
-  planned: "bg-indigo-50 text-indigo-700 border-indigo-200",
-  in_progress: "bg-purple-50 text-purple-700 border-purple-200",
-  released: "bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold",
-  not_planned: "bg-slate-200 text-slate-700 border-slate-300 font-semibold",
-  closed: "bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold",
+const RELEASED: [string, IconName] = ["bg-status-released/[0.12] text-status-released", "check"];
+const NOT_PLANNED: [string, IconName] = [
+  "bg-status-not-planned/[0.12] text-status-not-planned",
+  "slash",
+];
+
+const STATUS_STYLES: Record<string, [string, IconName]> = {
+  open: ["bg-status-open/[0.12] text-status-open", "circle"],
+  in_review: ["bg-status-in-review/[0.12] text-status-in-review", "review"],
+  planned: ["bg-status-planned/[0.12] text-status-planned", "calendar"],
+  in_progress: ["bg-status-in-progress/[0.12] text-status-in-progress", "progress"],
+  released: RELEASED,
+  not_planned: NOT_PLANNED,
+  closed: RELEASED,
 };
 
-const STATUS_PREFIX: Record<string, string> = {
-  released: "✓ ",
-  not_planned: "⊘ ",
-  closed: "✓ ",
-};
-
-export function StatusBadge({
-  status,
-  label,
-}: {
-  status: string;
-  label: string;
-}) {
-  const cls =
-    STATUS_STYLES[status] || "bg-slate-100 text-slate-700 border-slate-200";
-  const prefix = STATUS_PREFIX[status] || "";
+export function StatusBadge({ status, label }: { status: string; label: string }) {
+  const [colors, icon] = STATUS_STYLES[status] || [NOT_PLANNED[0], "circle"];
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${cls}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-caption font-semibold ${colors}`}
     >
-      {prefix}
+      <Icon name={icon} className="h-3.5 w-3.5" />
       {label}
     </span>
   );

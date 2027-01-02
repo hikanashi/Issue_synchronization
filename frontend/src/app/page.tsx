@@ -6,6 +6,9 @@ import Link from "next/link";
 import { fetchCategories, fetchMilestones, fetchRequests } from "@/lib/api";
 import { buildNewRequestHref, setActiveCategory } from "@/lib/categorySelection";
 import type { CategorySchema, Milestone, RequestSummary } from "@/lib/types";
+import { formatCalendarDate, formatDate } from "@/lib/format";
+import { ErrorMessage, LoadingMessage, Spinner } from "@/components/Feedback";
+import { Icon } from "@/components/Icon";
 import { StatusBadge } from "@/components/StatusBadge";
 
 function RequestListContent() {
@@ -166,8 +169,8 @@ function RequestListContent() {
     const groups = milestones
       .map((m) => ({
         key: String(m.milestone_id),
-        title: `🎯 ${m.title}`,
-        subtitle: m.due_on ? `リリース予定日: ${m.due_on}` : m.description,
+        title: m.title,
+        subtitle: m.due_on ? `リリース予定日: ${formatCalendarDate(m.due_on)}` : m.description,
         items: msMap.get(String(m.milestone_id)) || [],
       }))
       .filter((g) => g.items.length > 0);
@@ -184,64 +187,62 @@ function RequestListContent() {
     return groups;
   }, [groupBy, requests, categories, milestones]);
 
+  const filtered = Boolean(
+    selectedCategory || selectedMilestone || selectedStatus || debouncedSearchQuery
+  );
+  const clearFilters = () => {
+    setSelectedCategory("");
+    setSelectedMilestone("");
+    setSelectedStatus("");
+    setSearchQuery("");
+    setDebouncedSearchQuery("");
+  };
+
   return (
     <div className="space-y-6">
-      {/* リリースマイルストーン概要バー */}
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-title">要望一覧</h1>
+        <button type="button" onClick={refreshData} className="btn btn-plain">
+          <Icon name="refresh" />
+          更新
+        </button>
+      </div>
+
       {milestones.length > 0 && (
-        <section className="space-y-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-800">
-              リリースマイルストーン
-            </h2>
-            {selectedMilestone && (
-              <button
-                type="button"
-                onClick={() => setSelectedMilestone("")}
-                className="text-xs text-blue-600 hover:underline"
-              >
-                マイルストーン絞込を解除
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+        <section aria-labelledby="milestones-heading" className="space-y-2">
+          <h2 id="milestones-heading" className="text-headline">
+            リリースマイルストーン
+          </h2>
+          <div className="-mx-4 flex gap-3 overflow-x-auto px-4 py-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 md:grid-cols-3">
             {milestones.map((ms) => {
               const active = selectedMilestone === String(ms.milestone_id);
               return (
                 <button
                   key={ms.milestone_id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() =>
                     setSelectedMilestone(active ? "" : String(ms.milestone_id))
                   }
-                  className={`text-left p-3.5 rounded-xl border transition ${
-                    active
-                      ? "bg-blue-50 border-blue-400 ring-1 ring-blue-400"
-                      : "bg-white border-slate-200 hover:border-slate-300"
+                  className={`card flex w-64 shrink-0 flex-col items-start gap-1 border-2 p-4 text-left transition-colors sm:w-auto ${
+                    active ? "border-accent" : "border-transparent hover:border-separator"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-slate-900 truncate">
-                      🎯 {ms.title}
-                    </span>
-                    <span
-                      className={`text-[11px] px-2 py-0.5 rounded-full ${
-                        ms.state === "closed"
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-blue-50 text-blue-700"
-                      }`}
-                    >
-                      {ms.state === "closed" ? "リリース済" : "進行中"}
-                    </span>
-                  </div>
-                  {ms.due_on && (
-                    <p className="text-xs text-slate-500 mt-1">
-                      予定日: {ms.due_on}
-                    </p>
-                  )}
+                  <span className="flex w-full items-start gap-2 text-subhead font-semibold">
+                    <Icon
+                      name={active ? "check" : "milestone"}
+                      className="mt-0.5 h-4 w-4 text-accent"
+                    />
+                    <span className="min-w-0 break-words">{ms.title}</span>
+                  </span>
+                  <span className="text-footnote text-label-secondary">
+                    {ms.state === "closed" ? "リリース済" : "進行中"}
+                    {ms.due_on && ` ・ 予定日 ${formatCalendarDate(ms.due_on)}`}
+                  </span>
                   {ms.description && (
-                    <p className="text-xs text-slate-600 mt-1 line-clamp-1">
+                    <span className="line-clamp-2 text-footnote text-label-secondary">
                       {ms.description}
-                    </p>
+                    </span>
                   )}
                 </button>
               );
@@ -250,237 +251,206 @@ function RequestListContent() {
         </section>
       )}
 
-      {/* カテゴリタブ＆フィルタバー */}
-      <section className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSelectedCategory("")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                selectedCategory === ""
-                  ? "bg-slate-900 text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-              }`}
-            >
-              すべてのカテゴリ
-            </button>
-            {categories.map((cat) => (
+      <section aria-label="検索と絞り込み" className="card space-y-4 p-4">
+        <div className="relative">
+          <Icon
+            name="search"
+            className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-label-secondary"
+          />
+          <input
+            type="search"
+            aria-label="要望を検索"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="件名や内容で検索"
+            className="field pl-10"
+          />
+        </div>
+
+        <div role="group" aria-label="カテゴリ" className="flex flex-wrap gap-2">
+          {[{ id: "", name: "すべて" }, ...categories].map((cat) => {
+            const active = selectedCategory === cat.id;
+            return (
               <button
                 key={cat.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                  selectedCategory === cat.id
-                    ? "bg-slate-900 text-white"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                className={`btn ${
+                  active ? "bg-accent/10 text-accent" : "bg-inset text-label hover:bg-separator"
                 }`}
               >
+                {active && <Icon name="check" className="h-4 w-4" />}
                 {cat.name}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={refreshData}
-            className="text-xs text-blue-600 hover:underline shrink-0"
-          >
-            ↻ 最新状態に更新
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-semibold text-slate-500 mr-1">
-            対応状況:
-          </span>
-          {[
-            { value: "", label: "すべて" },
-            { value: "active", label: "対応中（未完了）" },
-            { value: "released", label: "✓ 完了（対応・リリース済）" },
-            { value: "not_planned", label: "⊘ 完了（リリースなし）" },
-            { value: "closed_all", label: "完了すべて" },
-          ].map((opt) => {
-            const active = selectedStatus === opt.value;
-            let activeCls = "bg-slate-800 text-white border-slate-800";
-            if (opt.value === "released") {
-              activeCls = "bg-emerald-700 text-white border-emerald-700";
-            } else if (opt.value === "not_planned") {
-              activeCls = "bg-slate-600 text-white border-slate-600";
-            }
-            return (
-              <button
-                key={opt.value || "all"}
-                type="button"
-                onClick={() => setSelectedStatus(opt.value)}
-                className={`px-2.5 py-1 rounded-full text-xs font-medium border transition ${
-                  active
-                    ? activeCls
-                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-                }`}
-              >
-                {opt.label}
               </button>
             );
           })}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="キーワードで検索..."
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-          />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label className="space-y-1 text-footnote text-label-secondary">
+            <span>対応状況</span>
+            <select
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              className="field"
+            >
+              <option value="">すべて</option>
+              <optgroup label="対応中">
+                <option value="active">対応中すべて</option>
+                <option value="open">受付済</option>
+                <option value="in_review">検討中</option>
+                <option value="planned">対応予定</option>
+                <option value="in_progress">開発中</option>
+              </optgroup>
+              <optgroup label="完了">
+                <option value="closed_all">完了すべて</option>
+                <option value="released">完了（リリース済）</option>
+                <option value="not_planned">完了（リリースなし）</option>
+              </optgroup>
+            </select>
+          </label>
 
-          <select
-            value={selectedMilestone}
-            onChange={(e) => setSelectedMilestone(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
-          >
-            <option value="">マイルストーン：すべて</option>
-            <option value="unassigned">マイルストーン未割当</option>
-            {milestones.map((m) => (
-              <option key={m.milestone_id} value={String(m.milestone_id)}>
-                {m.title}
-              </option>
-            ))}
-          </select>
+          <label className="space-y-1 text-footnote text-label-secondary">
+            <span>マイルストーン</span>
+            <select
+              value={selectedMilestone}
+              onChange={(e) => setSelectedMilestone(e.target.value)}
+              className="field"
+            >
+              <option value="">すべて</option>
+              <option value="unassigned">未割当</option>
+              {milestones.map((m) => (
+                <option key={m.milestone_id} value={String(m.milestone_id)}>
+                  {m.title}
+                </option>
+              ))}
+            </select>
+          </label>
 
-          <select
-            value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
-          >
-            <option value="">ステータス：すべて</option>
-            <option value="active">対応中（未完了すべて）</option>
-            <option value="open">受付済</option>
-            <option value="in_review">検討中</option>
-            <option value="planned">対応予定</option>
-            <option value="in_progress">開発中</option>
-            <option value="closed_all">完了すべて（リリース済＋リリースなし）</option>
-            <option value="released">完了（対応・リリース済）</option>
-            <option value="not_planned">完了（リリースなし）</option>
-          </select>
-
-          <select
-            value={groupBy}
-            onChange={(e) =>
-              setGroupBy(e.target.value as "none" | "milestone" | "category")
-            }
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
-          >
-            <option value="none">表示形式：新着順一覧</option>
-            <option value="milestone">表示形式：マイルストーン別</option>
-            <option value="category">表示形式：カテゴリ別</option>
-          </select>
+          <label className="space-y-1 text-footnote text-label-secondary">
+            <span>表示形式</span>
+            <select
+              value={groupBy}
+              onChange={(e) =>
+                setGroupBy(e.target.value as "none" | "milestone" | "category")
+              }
+              className="field"
+            >
+              <option value="none">新着順</option>
+              <option value="milestone">マイルストーン別</option>
+              <option value="category">カテゴリ別</option>
+            </select>
+          </label>
         </div>
       </section>
 
-      {categoryError && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-          {categoryError}
-        </div>
-      )}
-      {requestError && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-          {requestError}
-        </div>
-      )}
+      {categoryError && <ErrorMessage>{categoryError}</ErrorMessage>}
       {milestoneError && (
-        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-          {milestoneError}
-        </div>
+        <ErrorMessage onRetry={refreshData}>{milestoneError}</ErrorMessage>
       )}
 
-      {/* 要望リスト */}
-      {loading ? (
-        <div className="text-center py-12 text-sm text-slate-500">
-          要望データを読み込み中...
-        </div>
+      {requestError ? (
+        <ErrorMessage onRetry={refreshData}>{requestError}</ErrorMessage>
+      ) : loading && requests.length === 0 ? (
+        <LoadingMessage>要望を読み込んでいます</LoadingMessage>
       ) : requests.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center space-y-3">
-          <p className="text-sm text-slate-600">
-            条件に一致する要望はありません。
+        <div className="card space-y-4 p-8 text-center">
+          <p className="text-body text-label-secondary">
+            {filtered ? "条件に一致する要望はありません。" : "まだ要望はありません。"}
           </p>
-          <Link
-            href={buildNewRequestHref(selectedCategory)}
-            className="inline-block px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
-          >
-            ＋ 新しい要望を登録する
-          </Link>
+          {filtered ? (
+            <button type="button" onClick={clearFilters} className="btn btn-secondary">
+              条件をクリア
+            </button>
+          ) : (
+            <Link
+              href={buildNewRequestHref(selectedCategory)}
+              className="btn btn-secondary"
+            >
+              <Icon name="plus" />
+              要望を登録
+            </Link>
+          )}
         </div>
       ) : (
-        <div className="space-y-6">
-          {groupedRequests.map((group) => (
-            <div key={group.key} className="space-y-2">
-              {groupBy !== "none" && (
-                <div className="px-1">
-                  <h3 className="text-sm font-bold text-slate-900">
-                    {group.title}{" "}
-                    <span className="text-xs font-normal text-slate-500">
-                      ({group.items.length}件)
-                    </span>
-                  </h3>
-                  {group.subtitle && (
-                    <p className="text-xs text-slate-500">{group.subtitle}</p>
-                  )}
-                </div>
+        <div className="space-y-3" aria-busy={loading}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p
+              role="status"
+              className="flex items-center gap-2 text-subhead text-label-secondary"
+            >
+              {loading ? (
+                <>
+                  <Spinner />
+                  更新しています
+                </>
+              ) : (
+                `${requests.length}件`
               )}
+            </p>
+            {filtered && (
+              <button type="button" onClick={clearFilters} className="btn btn-plain">
+                条件をクリア
+              </button>
+            )}
+          </div>
+          {groupedRequests.map((group) => (
+            <section key={group.key} className="space-y-2 pb-3">
+              <div className={groupBy === "none" ? "sr-only" : "px-1"}>
+                <h2 className="text-headline">
+                  {group.title}{" "}
+                  <span className="text-footnote font-normal text-label-secondary">
+                    {group.items.length}件
+                  </span>
+                </h2>
+                {group.subtitle && (
+                  <p className="text-footnote text-label-secondary">{group.subtitle}</p>
+                )}
+              </div>
 
-              <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
-                {group.items.map((req) => {
-                  const rowAccent =
-                    req.status === "released"
-                      ? "border-l-4 border-l-emerald-500 bg-emerald-50/20"
-                      : req.status === "not_planned"
-                        ? "border-l-4 border-l-slate-400 bg-slate-50/70"
-                        : "";
-                  return (
+              <ul className="card divide-y divide-separator overflow-hidden">
+                {group.items.map((req) => (
+                  <li key={req.request_id}>
                     <Link
-                      key={req.request_id}
                       href={`/requests?id=${encodeURIComponent(req.request_id)}`}
-                      className={`block p-4 hover:bg-slate-50 transition ${rowAccent}`}
+                      className="flex items-center gap-3 p-4 transition-colors hover:bg-inset focus-visible:-outline-offset-2 active:bg-inset"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <StatusBadge
-                            status={req.status}
-                            label={req.status_label}
-                          />
-                          <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                            {req.category_name}
-                          </span>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <h3 className="break-words text-headline">{req.title}</h3>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-footnote text-label-secondary">
+                          <StatusBadge status={req.status} label={req.status_label} />
+                          <span>{req.category_name}</span>
                           {req.milestone_title && (
-                            <span className="text-xs px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
-                              🎯 {req.milestone_title}
-                              {req.milestone_due_on
-                                ? ` (${req.milestone_due_on})`
-                                : ""}
+                            <span className="inline-flex items-center gap-1">
+                              <Icon name="milestone" className="h-4 w-4" />
+                              {req.milestone_title}
+                              {req.milestone_due_on &&
+                                `（${formatCalendarDate(req.milestone_due_on)}）`}
                             </span>
                           )}
                         </div>
-                        <span className="text-xs text-slate-400">
-                          更新: {req.updated_at.slice(0, 10)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-footnote text-label-secondary">
+                          <span>更新 {formatDate(req.updated_at)}</span>
+                          <span className="break-all">登録者 {req.created_by_name}</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Icon name="comment" className="h-4 w-4" />
+                            コメント {req.comment_count}件
+                          </span>
+                          {req.attachment_count > 0 && (
+                            <span className="inline-flex items-center gap-1">
+                              <Icon name="attachment" className="h-4 w-4" />
+                              添付 {req.attachment_count}件
+                            </span>
+                          )}
+                        </div>
                       </div>
-
-                      <h4 className="text-sm font-semibold text-slate-900 mt-2">
-                        {req.title}
-                      </h4>
-
-                      <div className="flex items-center gap-4 mt-2 text-xs text-slate-500">
-                        <span>登録者: {req.created_by_name}</span>
-                        <span>💬 コメント {req.comment_count}件</span>
-                        {req.attachment_count > 0 && (
-                          <span>📎 添付 {req.attachment_count}件</span>
-                        )}
-                      </div>
+                      <Icon name="forward" className="h-4 w-4 text-label-secondary" />
                     </Link>
-                  );
-                })}
-              </div>
-            </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
         </div>
       )}
@@ -490,13 +460,7 @@ function RequestListContent() {
 
 export default function RequestListPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="py-12 text-center text-sm text-slate-500">
-          要望データを読み込み中...
-        </div>
-      }
-    >
+    <Suspense fallback={<LoadingMessage>要望を読み込んでいます</LoadingMessage>}>
       <RequestListContent />
     </Suspense>
   );

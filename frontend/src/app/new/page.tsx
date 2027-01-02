@@ -7,6 +7,14 @@ import { createRequest, fetchCategories } from "@/lib/api";
 import { getActiveCategory, setActiveCategory } from "@/lib/categorySelection";
 import type { Attachment, CategorySchema, FormFieldSchema } from "@/lib/types";
 import { AttachmentUploader } from "@/components/AttachmentUploader";
+import { ErrorMessage, LoadingMessage, Spinner } from "@/components/Feedback";
+import { Icon } from "@/components/Icon";
+
+const EMPTY_ANSWERS: Record<string, unknown> = {};
+
+function RequiredMark() {
+  return <span className="ml-2 text-footnote font-normal text-danger">必須</span>;
+}
 
 function NewRequestContent() {
   const router = useRouter();
@@ -16,12 +24,16 @@ function NewRequestContent() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
   const [appliedQueryCategory, setAppliedQueryCategory] = useState(queryCategory);
   const [title, setTitle] = useState("");
-  const [answers, setAnswers] = useState<Record<string, unknown>>({});
+  const [answersByCategory, setAnswersByCategory] = useState<
+    Record<string, Record<string, unknown>>
+  >({});
+  const answers = answersByCategory[selectedCategoryId] ?? EMPTY_ANSWERS;
   const [attachments, setAttachments] = useState<Attachment[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -38,7 +50,7 @@ function NewRequestContent() {
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : "カテゴリ定義の読み込みに失敗しました");
+        setLoadError(err instanceof Error ? err.message : "カテゴリ定義の読み込みに失敗しました");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -56,7 +68,6 @@ function NewRequestContent() {
       categories.some((c) => c.id === queryCategory)
     ) {
       setSelectedCategoryId(queryCategory);
-      setAnswers({});
       setError(null);
     }
   }
@@ -66,12 +77,14 @@ function NewRequestContent() {
   const handleCategorySelect = (catId: string) => {
     setSelectedCategoryId(catId);
     setActiveCategory(catId);
-    setAnswers({});
     setError(null);
   };
 
   const updateAnswer = (fieldId: string, value: unknown) => {
-    setAnswers((prev) => ({ ...prev, [fieldId]: value }));
+    setAnswersByCategory((prev) => ({
+      ...prev,
+      [selectedCategoryId]: { ...prev[selectedCategoryId], [fieldId]: value },
+    }));
   };
 
   const toggleCheckboxOption = (fieldId: string, option: string) => {
@@ -115,7 +128,7 @@ function NewRequestContent() {
           value={typeof val === "string" ? val : ""}
           placeholder={field.placeholder}
           onChange={(e) => updateAnswer(field.id, e.target.value)}
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+          className="field"
         />
       );
     }
@@ -127,7 +140,7 @@ function NewRequestContent() {
           required={field.required}
           value={typeof val === "string" ? val : ""}
           onChange={(e) => updateAnswer(field.id, e.target.value)}
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:border-blue-500 focus:outline-none"
+          className="field"
         >
           <option value="">選択してください</option>
           {field.options.map((opt) => (
@@ -142,19 +155,19 @@ function NewRequestContent() {
     if (field.type === "checkboxes") {
       const selected = Array.isArray(val) ? (val as string[]) : [];
       return (
-        <div className="space-y-1.5 pt-1">
+        <div>
           {field.options.map((opt, idx) => (
             <label
               key={opt}
               htmlFor={`${inputId}-${idx}`}
-              className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer"
+              className="flex min-h-11 cursor-pointer items-center gap-3 text-body pointer-fine:min-h-9"
             >
               <input
                 id={`${inputId}-${idx}`}
                 type="checkbox"
                 checked={selected.includes(opt)}
                 onChange={() => toggleCheckboxOption(field.id, opt)}
-                className="rounded border-slate-300 text-blue-600"
+                className="h-5 w-5 shrink-0 accent-accent-fill"
               />
               <span>{opt}</span>
             </label>
@@ -171,7 +184,7 @@ function NewRequestContent() {
           required={field.required}
           value={typeof val === "string" ? val : ""}
           onChange={(e) => updateAnswer(field.id, e.target.value)}
-          className="w-full sm:w-60 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+          className="field sm:w-60"
         />
       );
     }
@@ -184,77 +197,65 @@ function NewRequestContent() {
         value={typeof val === "string" ? val : ""}
         placeholder={field.placeholder}
         onChange={(e) => updateAnswer(field.id, e.target.value)}
-        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+        className="field"
       />
     );
   };
 
   if (loading) {
-    return (
-      <div className="py-12 text-center text-sm text-slate-500">
-        フォームを読み込み中...
-      </div>
-    );
+    return <LoadingMessage>フォームを読み込んでいます</LoadingMessage>;
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">新規ご要望の登録</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            カテゴリを選択し、各項目に沿ってご記入ください（特別な記法は不要です）。送信すると開発チームの管理チケットへ自動連携されます。
-          </p>
-        </div>
-        <Link href="/" className="text-xs text-slate-600 hover:underline">
-          ← 一覧へ戻る
+    <div className="mx-auto max-w-3xl space-y-6">
+      <div>
+        <Link href="/" className="btn btn-plain -ml-2">
+          <Icon name="back" />
+          要望一覧
         </Link>
+        <h1 className="mt-1 text-title">要望を登録</h1>
+        <p className="mt-1 text-subhead text-label-secondary">
+          カテゴリを選び、各項目に記入してください。内容は開発チームに届きます。
+        </p>
       </div>
 
-      {/* カテゴリ選択カード */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {loadError && <ErrorMessage>{loadError}</ErrorMessage>}
+
+      <div role="group" aria-label="カテゴリ" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {categories.map((cat) => {
           const active = cat.id === selectedCategoryId;
           return (
             <button
               key={cat.id}
               type="button"
+              aria-pressed={active}
               onClick={() => handleCategorySelect(cat.id)}
-              className={`text-left p-4 rounded-xl border transition ${
-                active
-                  ? "bg-blue-50 border-blue-500 ring-1 ring-blue-500"
-                  : "bg-white border-slate-200 hover:border-slate-300"
+              className={`card flex flex-col items-start gap-1 border-2 p-4 text-left transition-colors ${
+                active ? "border-accent" : "border-transparent hover:border-separator"
               }`}
             >
-              <div className="text-sm font-bold text-slate-900">{cat.name}</div>
-              <p className="text-xs text-slate-500 mt-1 leading-snug">
-                {cat.description}
-              </p>
+              <span className="flex w-full items-center justify-between gap-2 text-subhead font-semibold">
+                {cat.name}
+                {active && <Icon name="check" className="h-4 w-4 text-accent" />}
+              </span>
+              <span className="text-footnote text-label-secondary">{cat.description}</span>
             </button>
           );
         })}
       </div>
 
-      {error && (
-        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-          {error}
-        </div>
-      )}
-
       {currentCategory && (
         <form
           onSubmit={handleSubmit}
-          className="bg-white rounded-xl border border-slate-200 p-6 space-y-5"
+          className="card space-y-5 p-4 sm:p-6"
         >
           <div>
             <label
               htmlFor="request-title"
-              className="block text-sm font-semibold text-slate-800 mb-1"
+              className="mb-1 block text-subhead font-semibold"
             >
-              件名（タイトル）
-              <span className="ml-1.5 text-xs text-red-600 font-normal">
-                必須
-              </span>
+              件名
+              <RequiredMark />
             </label>
             <input
               id="request-title"
@@ -264,7 +265,7 @@ function NewRequestContent() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="ご要望や事象の要約をご記入ください"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              className="field"
             />
           </div>
 
@@ -273,13 +274,9 @@ function NewRequestContent() {
             if (field.type === "checkboxes") {
               return (
                 <fieldset key={field.id}>
-                  <legend className="block text-sm font-semibold text-slate-800 mb-1">
+                  <legend className="mb-1 block text-subhead font-semibold">
                     {field.label}
-                    {field.required && (
-                      <span className="ml-1.5 text-xs text-red-600 font-normal">
-                        必須
-                      </span>
-                    )}
+                    {field.required && <RequiredMark />}
                   </legend>
                   {renderFieldInput(field, inputId)}
                 </fieldset>
@@ -289,14 +286,10 @@ function NewRequestContent() {
               <div key={field.id}>
                 <label
                   htmlFor={inputId}
-                  className="block text-sm font-semibold text-slate-800 mb-1"
+                  className="mb-1 block text-subhead font-semibold"
                 >
                   {field.label}
-                  {field.required && (
-                    <span className="ml-1.5 text-xs text-red-600 font-normal">
-                      必須
-                    </span>
-                  )}
+                  {field.required && <RequiredMark />}
                 </label>
                 {renderFieldInput(field, inputId)}
               </div>
@@ -304,8 +297,8 @@ function NewRequestContent() {
           })}
 
           <div>
-            <div className="block text-sm font-semibold text-slate-800 mb-1">
-              画面キャプチャ・添付ファイル（任意）
+            <div className="mb-1 block text-subhead font-semibold">
+              画面キャプチャ・添付ファイル
             </div>
             <AttachmentUploader
               attachments={attachments}
@@ -314,23 +307,19 @@ function NewRequestContent() {
             />
           </div>
 
-          <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-3">
-            <Link
-              href="/"
-              className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
+          {error && <ErrorMessage>{error}</ErrorMessage>}
+
+          <div className="flex items-center justify-end gap-3 border-t border-separator pt-4">
+            <Link href="/" className="btn btn-secondary">
               キャンセル
             </Link>
-            <button
-              type="submit"
-              disabled={submitting || uploading}
-              className="px-5 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
-            >
+            <button type="submit" disabled={submitting || uploading} className="btn btn-primary">
+              {(submitting || uploading) && <Spinner />}
               {submitting
-                ? "送信中..."
+                ? "登録しています"
                 : uploading
-                  ? "アップロード完了待ち..."
-                  : "この内容で登録する"}
+                  ? "アップロードを待っています"
+                  : "要望を登録"}
             </button>
           </div>
         </form>
@@ -341,13 +330,7 @@ function NewRequestContent() {
 
 export default function NewRequestPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="py-12 text-center text-sm text-slate-500">
-          フォームを読み込み中...
-        </div>
-      }
-    >
+    <Suspense fallback={<LoadingMessage>フォームを読み込んでいます</LoadingMessage>}>
       <NewRequestContent />
     </Suspense>
   );
