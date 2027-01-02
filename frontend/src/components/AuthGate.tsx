@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -13,9 +13,9 @@ import {
   startHostedUiLogin,
 } from "@/lib/auth";
 import {
-  ACTIVE_CATEGORY_EVENT,
   buildNewRequestHref,
   getActiveCategory,
+  subscribeActiveCategory,
 } from "@/lib/categorySelection";
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
@@ -27,22 +27,12 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [initialized, setInitialized] = useState(false);
   const [redirectError, setRedirectError] = useState<string | null>(null);
   const [devEmail, setDevEmail] = useState("customer@example.com");
-  const [activeCategory, setActiveCategoryState] = useState("");
+  const activeCategory = useSyncExternalStore(
+    subscribeActiveCategory,
+    getActiveCategory,
+    () => ""
+  );
   const redirectTriggeredRef = useRef(false);
-
-  useEffect(() => {
-    setActiveCategoryState(getActiveCategory());
-    const handleCategoryChange = (ev: Event) => {
-      const custom = ev as CustomEvent<string>;
-      setActiveCategoryState(
-        typeof custom.detail === "string" ? custom.detail : getActiveCategory()
-      );
-    };
-    window.addEventListener(ACTIVE_CATEGORY_EVENT, handleCategoryChange);
-    return () => {
-      window.removeEventListener(ACTIVE_CATEGORY_EVENT, handleCategoryChange);
-    };
-  }, [pathname]);
 
   useEffect(() => {
     if (isCallbackRoute) return;

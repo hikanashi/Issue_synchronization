@@ -4,30 +4,30 @@ import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { completeHostedUiCallback, startHostedUiLogin } from "@/lib/auth";
 
+function callbackParamError(params: URLSearchParams): string | null {
+  const oauthError = params.get("error");
+  if (oauthError) return params.get("error_description") || oauthError;
+  if (!params.get("code")) {
+    return "認証コードが見つかりません。もう一度ログインをお試しください。";
+  }
+  return null;
+}
+
 function AuthCallbackContent() {
   const searchParams = useSearchParams();
   const startedRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    callbackParamError(searchParams)
+  );
 
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
 
-    const oauthError = searchParams.get("error");
-    const oauthErrorDesc = searchParams.get("error_description");
-    if (oauthError) {
-      setError(oauthErrorDesc || oauthError);
-      return;
-    }
-
     const code = searchParams.get("code");
-    const state = searchParams.get("state");
-    if (!code) {
-      setError("認証コードが見つかりません。もう一度ログインをお試しください。");
-      return;
-    }
+    if (!code || callbackParamError(searchParams)) return;
 
-    completeHostedUiCallback(code, state)
+    completeHostedUiCallback(code, searchParams.get("state"))
       .then(({ returnTo }) => {
         window.location.replace(returnTo || "/");
       })

@@ -4,7 +4,7 @@
  */
 
 const ACTIVE_CATEGORY_KEY = "issue_sync_active_category";
-export const ACTIVE_CATEGORY_EVENT = "issue-sync-category-change";
+const ACTIVE_CATEGORY_EVENT = "issue-sync-category-change";
 
 export function getActiveCategory(): string {
   if (typeof window === "undefined") return "";
@@ -26,9 +26,12 @@ export function setActiveCategory(categoryId: string): void {
   } catch {
     // ignore storage errors
   }
-  window.dispatchEvent(
-    new CustomEvent<string>(ACTIVE_CATEGORY_EVENT, { detail: categoryId })
-  );
+  window.dispatchEvent(new Event(ACTIVE_CATEGORY_EVENT));
+}
+
+export function subscribeActiveCategory(onChange: () => void): () => void {
+  window.addEventListener(ACTIVE_CATEGORY_EVENT, onChange);
+  return () => window.removeEventListener(ACTIVE_CATEGORY_EVENT, onChange);
 }
 
 export function buildNewRequestHref(categoryId?: string): string {

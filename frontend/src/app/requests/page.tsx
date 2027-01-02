@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { fetchRequestDetail, postComment } from "@/lib/api";
@@ -77,7 +77,6 @@ function RequestDetailContent() {
   const requestId = searchParams.get("id") || "";
 
   const [detail, setDetail] = useState<RequestDetail | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [highlightedAttachmentId, setHighlightedAttachmentId] = useState<string>("");
 
@@ -86,28 +85,33 @@ function RequestDetailContent() {
   const [posting, setPosting] = useState(false);
   const [uploading, setUploading] = useState(false);
 
-  const loadDetail = useCallback(async () => {
-    if (!requestId) {
-      setError("要望IDが指定されていません。");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await fetchRequestDetail(requestId);
-      setDetail(data);
-      setActiveCategory(data.category_id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "要望詳細の取得に失敗しました");
-    } finally {
-      setLoading(false);
-    }
-  }, [requestId]);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const detailKey = JSON.stringify([requestId, refreshCount]);
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  const loading = Boolean(requestId) && settledKey !== detailKey;
+  const refreshDetail = () => setRefreshCount((count) => count + 1);
 
   useEffect(() => {
-    loadDetail();
-  }, [loadDetail]);
+    if (!requestId) return;
+    let active = true;
+    fetchRequestDetail(requestId)
+      .then((data) => {
+        if (!active) return;
+        setDetail(data);
+        setError(null);
+        setActiveCategory(data.category_id);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "要望詳細の取得に失敗しました");
+      })
+      .finally(() => {
+        if (active) setSettledKey(detailKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestId, detailKey]);
 
   useEffect(() => {
     if (!detail || typeof window === "undefined") return;
@@ -144,7 +148,7 @@ function RequestDetailContent() {
       });
       setCommentBody("");
       setCommentAttachments([]);
-      await loadDetail();
+      refreshDetail();
     } catch (err) {
       setError(err instanceof Error ? err.message : "コメント投稿に失敗しました");
     } finally {
@@ -160,11 +164,11 @@ function RequestDetailContent() {
     );
   }
 
-  if (!detail) {
+  if (!requestId || !detail) {
     return (
       <div className="max-w-3xl mx-auto space-y-4">
         <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-          {error || "要望が見つかりません。"}
+          {requestId ? error || "要望が見つかりません。" : "要望IDが指定されていません。"}
         </div>
         <Link href="/" className="text-xs text-blue-600 hover:underline">
           ← 要望一覧へ戻る
@@ -181,7 +185,7 @@ function RequestDetailContent() {
         </Link>
         <button
           type="button"
-          onClick={loadDetail}
+          onClick={refreshDetail}
           className="text-xs text-blue-600 hover:underline"
         >
           ↻ 最新状態に更新

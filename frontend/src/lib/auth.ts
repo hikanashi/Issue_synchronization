@@ -35,6 +35,10 @@ function getCallbackUrl(): string {
   return `${window.location.origin}${CALLBACK_PATH}`;
 }
 
+function hostedUiUrl(path: string, params: URLSearchParams): string {
+  return `${COGNITO_DOMAIN}${path}?${params.toString()}`;
+}
+
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) {
@@ -150,7 +154,7 @@ export async function startHostedUiLogin(returnTo?: string): Promise<void> {
     state,
   });
 
-  window.location.assign(`${COGNITO_DOMAIN}/oauth2/authorize?${params.toString()}`);
+  window.location.assign(hostedUiUrl("/oauth2/authorize", params));
 }
 
 export async function completeHostedUiCallback(
@@ -278,6 +282,6 @@ export function signOutAndRedirect(): void {
       client_id: COGNITO_CLIENT_ID,
       logout_uri: `${window.location.origin}/`,
     });
-    window.location.assign(`${COGNITO_DOMAIN}/logout?${params.toString()}`);
+    window.location.assign(hostedUiUrl("/logout", params));
   }
 }
