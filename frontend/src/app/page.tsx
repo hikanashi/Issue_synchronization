@@ -81,7 +81,10 @@ function RequestListContent() {
           error: err instanceof Error ? err.message : "要望一覧の取得に失敗しました",
         });
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      setSettledRequest(null);
+    };
   }, [selectedCategory, selectedMilestone, selectedStatus, debouncedSearchQuery, requestKey]);
 
   useEffect(() => {

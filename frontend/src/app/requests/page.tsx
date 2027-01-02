@@ -110,6 +110,7 @@ function RequestDetailContent() {
       });
     return () => {
       active = false;
+      setSettledKey(null);
     };
   }, [requestId, detailKey]);
 

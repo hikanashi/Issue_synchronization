@@ -25,8 +25,10 @@ function NewRequestContent() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
     fetchCategories()
       .then((cats) => {
+        if (!active) return;
         setCategories(cats);
         if (cats.length > 0) {
           const preferred = queryCategory || getActiveCategory();
@@ -34,10 +36,16 @@ function NewRequestContent() {
           setSelectedCategoryId(matched ? matched.id : cats[0].id);
         }
       })
-      .catch((err) =>
-        setError(err instanceof Error ? err.message : "カテゴリ定義の読み込みに失敗しました")
-      )
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "カテゴリ定義の読み込みに失敗しました");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
