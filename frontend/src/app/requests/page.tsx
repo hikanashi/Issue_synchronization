@@ -310,7 +310,7 @@ function RequestDetailContent() {
             onUploadingChange={setUploading}
           />
           {commentError && <ErrorMessage>{commentError}</ErrorMessage>}
-          <div className="flex items-center justify-end gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-3">
             <p role="status" className="text-subhead text-label-secondary">
               {commentSent && "コメントを送信しました。"}
             </p>
