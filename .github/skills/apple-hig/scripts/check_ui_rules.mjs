@@ -10,11 +10,18 @@ const problems = [];
 
 const PALETTE =
   "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
+const COLOR_UTILITY =
+  "(?:bg|text|border(?:-[trblxyse])?|divide|outline|ring(?:-offset)?|shadow|fill|stroke|from|via|to|accent|caret|decoration|placeholder)";
+const HEX = "#(?:[\\da-f]{8}|[\\da-f]{6}|[\\da-f]{3,4})\\b";
+const COLOR_FUNCTION = "(?:rgb|hsl|hwb|lab|lch|oklab|oklch)a?\\(";
+const FIXED_COLOR = "固定色です。用途の名前が付いたトークンを使ってください";
 const SOURCE_RULES = [
   [
-    new RegExp(`\\b(?:[a-z]+-)+(?:(?:${PALETTE})-\\d{2,3}|white|black)\\b`, "g"),
-    "固定色です。用途の名前が付いたトークンを使ってください",
+    new RegExp(`\\b${COLOR_UTILITY}-(?:(?:${PALETTE})-\\d{2,3}|white|black)\\b`, "g"),
+    FIXED_COLOR,
   ],
+  [new RegExp(`\\b${COLOR_UTILITY}-\\[(?:${HEX}|${COLOR_FUNCTION})`, "gi"), FIXED_COLOR],
+  [new RegExp(`(?:["'\`]|:\\s*)(?:${HEX}|${COLOR_FUNCTION})`, "gi"), FIXED_COLOR],
   [
     /\btext-(?:xs|sm|base|lg|[2-9]?xl|\[\d[^\]]*\])(?![\w-])/g,
     "規定外の文字サイズです。text-body などを使ってください",
@@ -26,7 +33,7 @@ const SOURCE_RULES = [
 ];
 
 for (const entry of readdirSync(join(frontend, "src"), { recursive: true })) {
-  if (!/\.tsx?$/.test(entry)) continue;
+  if (!/\.(?:tsx?|css)$/.test(entry)) continue;
   const file = join(frontend, "src", entry);
   readFileSync(file, "utf8").split("\n").forEach((line, index) => {
     for (const [pattern, message] of SOURCE_RULES) {

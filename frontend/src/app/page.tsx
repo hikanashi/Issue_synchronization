@@ -30,13 +30,14 @@ function RequestListContent() {
   const [milestoneError, setMilestoneError] = useState<string | null>(null);
 
   const [refreshCount, setRefreshCount] = useState(0);
-  const requestKey = JSON.stringify([
+  const filterKey = JSON.stringify([
     selectedCategory,
     selectedMilestone,
     selectedStatus,
     debouncedSearchQuery,
-    refreshCount,
   ]);
+  const requestKey = `${filterKey}:${refreshCount}`;
+  const [loadedFilterKey, setLoadedFilterKey] = useState<string | null>(null);
   const [settledRequest, setSettledRequest] = useState<{
     key: string;
     error: string | null;
@@ -75,6 +76,7 @@ function RequestListContent() {
       .then((items) => {
         if (controller.signal.aborted) return;
         setRequests(items);
+        setLoadedFilterKey(filterKey);
         setSettledRequest({ key: requestKey, error: null });
       })
       .catch((err) => {
@@ -88,7 +90,7 @@ function RequestListContent() {
       controller.abort();
       setSettledRequest(null);
     };
-  }, [selectedCategory, selectedMilestone, selectedStatus, debouncedSearchQuery, requestKey]);
+  }, [selectedCategory, selectedMilestone, selectedStatus, debouncedSearchQuery, filterKey, requestKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -350,9 +352,11 @@ function RequestListContent() {
         <ErrorMessage onRetry={refreshData}>{milestoneError}</ErrorMessage>
       )}
 
-      {requestError ? (
+      {requestError && (
         <ErrorMessage onRetry={refreshData}>{requestError}</ErrorMessage>
-      ) : loading && requests.length === 0 ? (
+      )}
+
+      {requestError && (requests.length === 0 || loadedFilterKey !== filterKey) ? null : loading && requests.length === 0 ? (
         <LoadingMessage>要望を読み込んでいます</LoadingMessage>
       ) : requests.length === 0 ? (
         <div className="card space-y-4 p-8 text-center">
