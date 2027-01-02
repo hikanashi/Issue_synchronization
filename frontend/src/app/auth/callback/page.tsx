@@ -3,6 +3,7 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { completeHostedUiCallback, startHostedUiLogin } from "@/lib/auth";
+import { ErrorMessage, LoadingMessage } from "@/components/Feedback";
 
 function callbackParamError(params: URLSearchParams): string | null {
   const oauthError = params.get("error");
@@ -44,28 +45,18 @@ function AuthCallbackContent() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
-      <div className="w-full max-w-md bg-white rounded-xl shadow-sm border border-slate-200 p-8 text-center space-y-4">
-        <h1 className="text-lg font-bold text-slate-900">
-          {error ? "認証に失敗しました" : "認証を完了しています..."}
-        </h1>
+    <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="card w-full max-w-md space-y-4 p-6 text-center sm:p-8">
+        <h1 className="text-title">{error ? "ログインできませんでした" : "ログインしています"}</h1>
         {error ? (
           <>
-            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 text-left">
-              {error}
-            </div>
-            <button
-              type="button"
-              onClick={handleRetry}
-              className="w-full rounded-lg bg-blue-600 text-white py-2.5 text-sm font-medium hover:bg-blue-700"
-            >
-              Cognito ログイン画面へ戻る
+            <ErrorMessage>{error}</ErrorMessage>
+            <button type="button" onClick={handleRetry} className="btn btn-primary w-full">
+              もう一度ログイン
             </button>
           </>
         ) : (
-          <p className="text-xs text-slate-500">
-            しばらくすると自動的にポータル画面へ移動します。
-          </p>
+          <LoadingMessage>完了すると自動的に画面が切り替わります。</LoadingMessage>
         )}
       </div>
     </div>
@@ -76,8 +67,8 @@ export default function AuthCallbackPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm">
-          認証情報を確認中...
+        <div className="flex min-h-screen items-center justify-center">
+          <LoadingMessage>ログイン情報を確認しています</LoadingMessage>
         </div>
       }
     >

@@ -17,6 +17,10 @@ import {
   getActiveCategory,
   subscribeActiveCategory,
 } from "@/lib/categorySelection";
+import { ErrorMessage, LoadingMessage } from "@/components/Feedback";
+import { Icon } from "@/components/Icon";
+
+const PORTAL_NAME = "ユーザー要望・リリース管理ポータル";
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -79,8 +83,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (!initialized) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm">
-        読み込み中...
+      <div className="flex min-h-screen items-center justify-center">
+        <LoadingMessage>読み込んでいます</LoadingMessage>
       </div>
     );
   }
@@ -93,32 +97,29 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       };
 
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
-          <div className="w-full max-w-md bg-white rounded-xl shadow-sm border border-slate-200 p-8">
-            <h1 className="text-xl font-bold text-slate-900">
-              ユーザー要望・マイルストーン管理ポータル
-            </h1>
-            <p className="text-xs text-slate-500 mt-1">
+        <div className="flex min-h-screen items-center justify-center px-4">
+          <div className="card w-full max-w-md p-6 sm:p-8">
+            <h1 className="text-title">{PORTAL_NAME}</h1>
+            <p className="mt-2 text-footnote text-label-secondary">
               ローカル開発モード（<code>NEXT_PUBLIC_DEV_AUTH=true</code>）：任意のメールアドレスでログインできます。
             </p>
             <form onSubmit={handleDevLogin} className="mt-6 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="dev-email" className="mb-1 block text-subhead font-semibold">
                   メールアドレス
                 </label>
                 <input
+                  id="dev-email"
                   type="email"
+                  autoComplete="email"
                   required
                   value={devEmail}
                   onChange={(e) => setDevEmail(e.target.value)}
                   placeholder="user@example.co.jp"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="field"
                 />
               </div>
-              <button
-                type="submit"
-                className="w-full rounded-lg bg-blue-600 text-white py-2.5 text-sm font-medium hover:bg-blue-700"
-              >
+              <button type="submit" className="btn btn-primary w-full">
                 開発モードでログイン
               </button>
             </form>
@@ -138,23 +139,18 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     };
 
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
-        <div className="w-full max-w-md bg-white rounded-xl shadow-sm border border-slate-200 p-8 text-center space-y-4">
-          <h1 className="text-xl font-bold text-slate-900">
-            ユーザー要望・マイルストーン管理ポータル
-          </h1>
-          <p className="text-xs text-slate-500">
-            既存 Amazon Cognito の認証画面（Hosted UI）へ自動的にリダイレクトしています...
-          </p>
-          {redirectError && (
-            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 text-left">
-              {redirectError}
-            </div>
+      <div className="flex min-h-screen items-center justify-center px-4">
+        <div className="card w-full max-w-md space-y-4 p-6 text-center sm:p-8">
+          <h1 className="text-title">{PORTAL_NAME}</h1>
+          {redirectError ? (
+            <ErrorMessage>{redirectError}</ErrorMessage>
+          ) : (
+            <p className="text-subhead text-label-secondary">ログイン画面へ移動しています。</p>
           )}
           <button
             type="button"
             onClick={handleManualRedirect}
-            className="w-full rounded-lg bg-blue-600 text-white py-2.5 text-sm font-medium hover:bg-blue-700"
+            className="btn btn-primary w-full"
           >
             ログイン画面へ移動
           </button>
@@ -164,27 +160,22 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-6">
-            <Link href="/" className="text-base font-bold text-slate-900">
-              ユーザー要望・リリース管理ポータル
-            </Link>
-            <nav className="flex items-center gap-4 text-sm">
-              <Link href="/" className="text-slate-600 hover:text-slate-900">
-                要望・マイルストーン一覧
-              </Link>
-              <Link
-                href={buildNewRequestHref(activeCategory)}
-                className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
-              >
-                ＋ 新規要望を登録
-              </Link>
-            </nav>
-          </div>
-          <div className="flex items-center gap-3 text-xs text-slate-600">
-            <span>{session.email}</span>
+    <div className="flex min-h-screen flex-col">
+      <a
+        href="#main"
+        className="skip btn btn-primary sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-20 focus:px-4"
+      >
+        本文へ移動
+      </a>
+      <header className="z-10 border-b border-separator bg-surface/80 backdrop-blur-xl sm:sticky sm:top-0">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 px-4 py-1.5">
+          <Link href="/" className="inline-flex min-h-11 items-center text-headline">
+            {PORTAL_NAME}
+          </Link>
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto sm:flex-1">
+            <span className="min-w-0 flex-1 truncate text-footnote text-label-secondary sm:text-right">
+              {session.email}
+            </span>
             <button
               type="button"
               onClick={() => {
@@ -193,15 +184,23 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                   setSession(null);
                 }
               }}
-              className="text-slate-500 hover:text-slate-800 underline"
+              className="btn btn-plain"
             >
               ログアウト
             </button>
+            {!pathname?.startsWith("/new") && (
+              <Link href={buildNewRequestHref(activeCategory)} className="btn btn-primary">
+                <Icon name="plus" />
+                要望を登録
+              </Link>
+            )}
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6">{children}</main>
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 outline-none">
+        {children}
+      </main>
     </div>
   );
 }

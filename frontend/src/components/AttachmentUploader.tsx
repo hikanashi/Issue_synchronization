@@ -3,6 +3,8 @@
 import React, { useId, useRef, useState } from "react";
 import { uploadAttachmentFile } from "@/lib/api";
 import type { Attachment } from "@/lib/types";
+import { ErrorMessage, Spinner } from "@/components/Feedback";
+import { Icon } from "@/components/Icon";
 
 export function AttachmentUploader({
   attachments,
@@ -80,18 +82,17 @@ export function AttachmentUploader({
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`flex flex-col items-center justify-center w-full px-4 py-5 border-2 border-dashed rounded-lg cursor-pointer transition focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500 ${
+        className={`flex w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${
           isDragging
-            ? "border-blue-500 bg-blue-50"
-            : "border-slate-300 bg-slate-50 hover:bg-slate-100"
+            ? "border-accent bg-accent/10"
+            : "border-control-border bg-surface hover:bg-inset"
         }`}
       >
-        <span className="text-sm font-medium text-slate-700">
-          {uploading
-            ? "アップロード中..."
-            : "クリックまたはドラッグ＆ドロップで画像・資料を添付"}
+        <span className="inline-flex items-center gap-2 text-subhead font-semibold text-accent">
+          {uploading ? <Spinner /> : <Icon name="attachment" />}
+          {uploading ? "アップロードしています" : "ファイルを選択またはドロップ"}
         </span>
-        <span className="text-xs text-slate-500 mt-1">
+        <span className="text-footnote text-label-secondary">
           PNG, JPG, GIF, WebP, PDF, CSV, Excel, Word, ZIP（最大10MB）
         </span>
         <input
@@ -107,25 +108,24 @@ export function AttachmentUploader({
         />
       </label>
 
-      {error && <p className="text-xs text-red-600">{error}</p>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
 
       {attachments.length > 0 && (
-        <ul className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-white">
+        <ul className="divide-y divide-separator rounded-xl border border-separator bg-surface">
           {attachments.map((att) => (
-            <li
-              key={att.attachment_id}
-              className="flex items-center justify-between px-3 py-2 text-xs"
-            >
-              <span className="truncate font-medium text-slate-700">
-                📎 {att.filename}{" "}
-                <span className="text-slate-400">
-                  ({Math.max(1, Math.round(att.size_bytes / 1024))} KB)
+            <li key={att.attachment_id} className="flex items-center gap-2 py-1 pl-3 pr-1">
+              <Icon name="attachment" className="h-4 w-4 text-label-secondary" />
+              <span className="min-w-0 flex-1 break-all text-subhead">
+                {att.filename}{" "}
+                <span className="whitespace-nowrap text-footnote text-label-secondary">
+                  {Math.max(1, Math.round(att.size_bytes / 1024))} KB
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => removeAttachment(att.attachment_id)}
-                className="text-red-600 hover:text-red-800 ml-3"
+                aria-label={`${att.filename} を削除`}
+                className="btn btn-danger"
               >
                 削除
               </button>

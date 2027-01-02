@@ -1,3 +1,106 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Design tokens. Usage rules: .github/skills/apple-hig/SKILL.md */
+@layer base {
+  :root {
+    color-scheme: light dark;
+
+    --canvas: 242 242 247;
+    --surface: 255 255 255;
+    --inset: 242 242 247;
+    --label: 28 28 30;
+    --label-secondary: 95 95 102;
+    --separator: 216 216 220;
+    --control-border: 134 134 140;
+    --accent: 0 92 210;
+    --accent-fill: 0 98 224;
+    --on-accent: 255 255 255;
+    --danger: 188 14 36;
+    --status-open: 0 92 210;
+    --status-in-review: 150 62 0;
+    --status-planned: 86 74 222;
+    --status-in-progress: 146 39 161;
+    --status-released: 0 104 38;
+    --status-not-planned: 84 84 90;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: 0 0 0;
+      --surface: 28 28 30;
+      --inset: 44 44 46;
+      --label: 245 245 247;
+      --label-secondary: 174 174 178;
+      --separator: 56 56 58;
+      --control-border: 124 124 128;
+      --accent: 92 184 255;
+      --danger: 255 128 130;
+      --status-open: 92 184 255;
+      --status-in-review: 255 160 86;
+      --status-planned: 167 170 255;
+      --status-in-progress: 234 141 255;
+      --status-released: 74 217 104;
+      --status-not-planned: 199 199 204;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    :root {
+      --label: 0 0 0;
+      --label-secondary: 60 60 67;
+      --separator: 134 134 140;
+      --control-border: 84 84 90;
+    }
+  }
+
+  @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+    :root {
+      --label: 255 255 255;
+      --label-secondary: 216 216 220;
+      --separator: 124 124 128;
+      --control-border: 174 174 178;
+    }
+  }
+
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-accent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-11 min-w-11 max-w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-subhead font-semibold transition-colors active:opacity-70 disabled:cursor-not-allowed disabled:opacity-50 pointer-fine:min-h-9;
+  }
+  .btn-primary {
+    @apply bg-accent-fill text-on-accent hover:bg-accent-fill/90;
+  }
+  .btn-secondary {
+    @apply bg-accent/10 text-accent hover:bg-accent/[0.15];
+  }
+  .btn-plain {
+    @apply px-2 text-accent hover:bg-accent/10;
+  }
+  .btn-danger {
+    @apply px-2 text-danger hover:bg-danger/10;
+  }
+  .field {
+    @apply min-h-11 w-full rounded-xl border border-control-border bg-surface px-3 py-2 text-body text-label placeholder:text-label-secondary pointer-fine:min-h-9;
+  }
+  .field:focus-visible {
+    @apply border-accent outline-offset-0;
+  }
+  .card {
+    @apply rounded-2xl bg-surface;
+  }
+}

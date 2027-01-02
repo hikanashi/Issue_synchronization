@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { Icon } from "@/components/Icon";
 
 /**
  * Safe Markdown subset renderer for customer request descriptions and comments.
@@ -35,7 +36,7 @@ export function MarkdownView({ content }: { content: string }) {
             <img
               src={src}
               alt={alt}
-              className="max-h-80 rounded-lg border border-slate-200 shadow-sm"
+              className="max-h-80 max-w-full rounded-xl border border-separator"
             />
           </a>
         );
@@ -46,7 +47,7 @@ export function MarkdownView({ content }: { content: string }) {
             href={match[4]}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-blue-600 underline hover:text-blue-800"
+            className="break-words text-accent underline"
           >
             {match[3]}
           </a>
@@ -62,7 +63,7 @@ export function MarkdownView({ content }: { content: string }) {
   };
 
   return (
-    <div className="space-y-2 text-sm text-slate-800 leading-relaxed">
+    <div className="md space-y-2 break-words text-body">
       {lines.map((line, idx) => {
         const trimmed = line.trim();
         if (!trimmed) {
@@ -70,17 +71,14 @@ export function MarkdownView({ content }: { content: string }) {
         }
         if (trimmed.startsWith("### ")) {
           return (
-            <h4
-              key={idx}
-              className="text-sm font-semibold text-slate-900 pt-2 border-b border-slate-100 pb-1"
-            >
+            <h3 key={idx} className="pt-2 text-subhead font-semibold text-label-secondary">
               {trimmed.slice(4)}
-            </h4>
+            </h3>
           );
         }
         if (trimmed.startsWith("## ")) {
           return (
-            <h3 key={idx} className="text-base font-bold text-slate-900 pt-2">
+            <h3 key={idx} className="pt-2 text-headline">
               {trimmed.slice(3)}
             </h3>
           );
@@ -89,12 +87,11 @@ export function MarkdownView({ content }: { content: string }) {
           const checked = trimmed.startsWith("- [x] ");
           return (
             <div key={idx} className="flex items-center gap-2 pl-2">
-              <input
-                type="checkbox"
-                checked={checked}
-                readOnly
-                className="rounded border-slate-300 text-blue-600"
+              <Icon
+                name={checked ? "checkbox" : "checkboxEmpty"}
+                className={`h-5 w-5 ${checked ? "text-accent" : "text-label-secondary"}`}
               />
+              <span className="sr-only">{checked ? "選択済み" : "未選択"}</span>
               <span>{renderInline(trimmed.slice(6))}</span>
             </div>
           );
@@ -102,8 +99,10 @@ export function MarkdownView({ content }: { content: string }) {
         if (trimmed.startsWith("- ")) {
           return (
             <div key={idx} className="flex items-start gap-2 pl-2">
-              <span className="text-slate-400">•</span>
-              <div>{renderInline(trimmed.slice(2))}</div>
+              <span aria-hidden="true" className="text-label-secondary">
+                •
+              </span>
+              <div className="min-w-0">{renderInline(trimmed.slice(2))}</div>
             </div>
           );
         }
