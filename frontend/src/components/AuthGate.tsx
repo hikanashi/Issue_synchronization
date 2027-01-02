@@ -72,7 +72,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     const returnTo = `${window.location.pathname}${window.location.search}`;
     startHostedUiLogin(returnTo).catch((err) => {
       setRedirectError(
-        err instanceof Error ? err.message : "Cognito ログイン画面へのリダイレクトに失敗しました。"
+        err instanceof Error ? err.message : "ログイン画面へ移動できませんでした。もう一度お試しください。"
       );
     });
   }, [isCallbackRoute, initialized, session, devAuth]);
@@ -133,7 +133,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       const returnTo = `${window.location.pathname}${window.location.search}`;
       startHostedUiLogin(returnTo).catch((err) => {
         setRedirectError(
-          err instanceof Error ? err.message : "Cognito ログイン画面へのリダイレクトに失敗しました。"
+          err instanceof Error ? err.message : "ログイン画面へ移動できませんでした。もう一度お試しください。"
         );
       });
     };
@@ -200,7 +200,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 outline-none">
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 scroll-mt-16 px-4 py-6 outline-none">
         {children}
       </main>
     </div>

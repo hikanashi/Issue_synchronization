@@ -39,7 +39,7 @@ docker compose up --build
    - http://localhost:8002 （GHECシミュレーター）を開くと、初期データとして `#1 [社内極秘] RDS PostgreSQL バージョンアップ...`（`customer-portal` ラベルなし）が存在します。
    - http://localhost:3000 （ユーザーポータル）を開き、任意のメールアドレス（例: `tanaka@customer.co.jp`）と任意のパスワードでログインすると、社内Issue `#1` が**一切表示されない**ことを確認できます。
 2. **ユーザーからの要望（Issue）新規作成と画像添付**
-   - ユーザーポータルの「**＋ 新規要望を登録**」からカテゴリを選び、フォーム入力と画像添付を行って登録します。
+   - ユーザーポータルの「**要望を登録**」からカテゴリを選び、フォーム入力と画像添付を行って登録します。
    - GHECシミュレーター（http://localhost:8002 ）を更新すると、整形済みMarkdownに変換されたIssue `#2` が `customer-portal` + `category:*` ラベル付きで自動起票されています。
 3. **開発チームからのマイルストーン割当・ステータス更新**
    - GHECシミュレーター（GitHub Light 風 UI）の Issues 一覧から Issue `#2` を開き、右サイドバーの **Labels** で `status:planned` にチェック、**Milestone** で `v1.4.0（2027年2月リリース）` を選択して「**Labels / Milestone を適用**」を押します。

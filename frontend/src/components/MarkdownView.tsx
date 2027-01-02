@@ -92,7 +92,7 @@ export function MarkdownView({ content }: { content: string }) {
                 className={`h-5 w-5 ${checked ? "text-accent" : "text-label-secondary"}`}
               />
               <span className="sr-only">{checked ? "選択済み" : "未選択"}</span>
-              <span>{renderInline(trimmed.slice(6))}</span>
+              <span className="min-w-0">{renderInline(trimmed.slice(6))}</span>
             </div>
           );
         }

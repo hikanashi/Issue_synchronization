@@ -25,6 +25,8 @@ export interface AuthSession {
 
 const COGNITO_DOMAIN = (process.env.NEXT_PUBLIC_COGNITO_DOMAIN || "").replace(/\/$/, "");
 const COGNITO_CLIENT_ID = process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID || "";
+const LOGIN_UNAVAILABLE =
+  "現在ログインできません。時間をおいても解決しない場合は、管理者にお問い合わせください。";
 const DEV_AUTH = process.env.NEXT_PUBLIC_DEV_AUTH === "true";
 
 export function isDevAuthEnabled(): boolean {
@@ -130,9 +132,8 @@ export function devSignIn(email: string): AuthSession {
 export async function startHostedUiLogin(returnTo?: string): Promise<void> {
   if (typeof window === "undefined") return;
   if (!COGNITO_DOMAIN || !COGNITO_CLIENT_ID) {
-    throw new Error(
-      "Cognito Hosted UI の設定が不足しています（NEXT_PUBLIC_COGNITO_DOMAIN / NEXT_PUBLIC_COGNITO_CLIENT_ID）。"
-    );
+    console.error("NEXT_PUBLIC_COGNITO_DOMAIN or NEXT_PUBLIC_COGNITO_CLIENT_ID is not set.");
+    throw new Error(LOGIN_UNAVAILABLE);
   }
 
   const codeVerifier = generateRandomToken(32);
@@ -162,7 +163,8 @@ export async function completeHostedUiCallback(
   state: string | null
 ): Promise<{ session: AuthSession; returnTo: string }> {
   if (!COGNITO_DOMAIN || !COGNITO_CLIENT_ID) {
-    throw new Error("Cognito Hosted UI の設定が不足しています。");
+    console.error("NEXT_PUBLIC_COGNITO_DOMAIN or NEXT_PUBLIC_COGNITO_CLIENT_ID is not set.");
+    throw new Error(LOGIN_UNAVAILABLE);
   }
 
   const expectedState = window.sessionStorage.getItem(OAUTH_STATE_KEY);
@@ -171,11 +173,11 @@ export async function completeHostedUiCallback(
 
   if (!expectedState || !state || state !== expectedState) {
     clearPkceState();
-    throw new Error("認証状態 (state) の検証に失敗しました。もう一度ログインをお試しください。");
+    throw new Error("ログインの有効期限が切れました。もう一度お試しください。");
   }
   if (!codeVerifier) {
     clearPkceState();
-    throw new Error("PKCE検証情報が見つかりません。もう一度ログインをお試しください。");
+    throw new Error("ログインの有効期限が切れました。もう一度お試しください。");
   }
 
   const body = new URLSearchParams({
@@ -199,7 +201,7 @@ export async function completeHostedUiCallback(
   const data = (await resp.json()) as Record<string, unknown>;
   if (!resp.ok || !data.id_token) {
     const errMsg = String(
-      data.error_description || data.error || "トークン交換に失敗しました。"
+      data.error_description || data.error || "ログインに失敗しました。もう一度お試しください。"
     );
     throw new Error(errMsg);
   }

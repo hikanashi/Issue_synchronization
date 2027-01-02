@@ -13,7 +13,7 @@ import { Icon } from "@/components/Icon";
 const EMPTY_ANSWERS: Record<string, unknown> = {};
 
 function RequiredMark() {
-  return <span className="ml-2 text-footnote font-normal text-danger">必須</span>;
+  return <span className="ml-2 text-footnote font-normal text-label-secondary">必須</span>;
 }
 
 function NewRequestContent() {
@@ -35,6 +35,13 @@ function NewRequestContent() {
   const [uploading, setUploading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = () => {
+    setLoadError(null);
+    setLoading(true);
+    setLoadAttempt((count) => count + 1);
+  };
 
   useEffect(() => {
     let active = true;
@@ -59,7 +66,7 @@ function NewRequestContent() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadAttempt]);
 
   if (categories.length > 0 && queryCategory !== appliedQueryCategory) {
     setAppliedQueryCategory(queryCategory);
@@ -219,7 +226,7 @@ function NewRequestContent() {
         </p>
       </div>
 
-      {loadError && <ErrorMessage>{loadError}</ErrorMessage>}
+      {loadError && <ErrorMessage onRetry={retryLoad}>{loadError}</ErrorMessage>}
 
       <div role="group" aria-label="カテゴリ" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {categories.map((cat) => {
